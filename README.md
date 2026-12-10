@@ -93,6 +93,11 @@ Pour ouvrir la documentation interactive, va sur
 Authorization: Bearer <valeur de AGENT_API_KEY>
 ```
 
+Le tableau de bord est disponible sur [http://127.0.0.1:8000/](http://127.0.0.1:8000/).
+Il affiche l'état de l'API, la taille de l'index RAG, le modèle configuré et les outils
+MCP. Il permet aussi de poser une question ; sa clé d'accès n'est pas enregistrée par
+la page. Le quota du fournisseur LLM n'est vérifié qu'au moment d'envoyer une question.
+
 Exemple PowerShell :
 
 ```powershell
