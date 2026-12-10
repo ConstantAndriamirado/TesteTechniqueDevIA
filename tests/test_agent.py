@@ -7,6 +7,12 @@ from app.agent import Agent
 from app.rag import RagIndex
 
 
+def test_mcp_process_does_not_inherit_provider_secret(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "do-not-forward")
+
+    assert "OPENAI_API_KEY" not in agent_module._mcp_environment()
+
+
 class FakeMessage:
     def __init__(self, content=None, tool_calls=None):
         self.content = content

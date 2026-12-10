@@ -17,7 +17,7 @@ class SearchResult:
 
 def chunk_text(text: str, max_chars: int = 500, overlap: int = 80) -> list[str]:
     if max_chars <= 0 or overlap < 0 or overlap >= max_chars:
-        raise ValueError("Require max_chars > overlap >= 0.")
+        raise ValueError("Il faut respecter max_chars > overlap >= 0.")
 
     text = " ".join(text.split())
     chunks: list[str] = []
@@ -39,8 +39,8 @@ def chunk_text(text: str, max_chars: int = 500, overlap: int = 80) -> list[str]:
 
 def cosine_similarity(left: Sequence[float], right: Sequence[float]) -> float:
     if len(left) != len(right) or not left:
-        raise ValueError("Vectors must have the same non-zero length.")
-    dot = math.fsum(a * b for a, b in zip(left, right))
+        raise ValueError("Les vecteurs doivent avoir la même longueur non nulle.")
+    dot = math.fsum(a * b for a, b in zip(left, right, strict=True))
     left_norm = math.sqrt(math.fsum(value * value for value in left))
     right_norm = math.sqrt(math.fsum(value * value for value in right))
     if left_norm == 0 or right_norm == 0:
@@ -53,7 +53,7 @@ class RagIndex:
         self,
         database_path: Path,
         embedding_model: str,
-        minimum_score: float = 0.25,
+        minimum_score: float = 0.32,
     ) -> None:
         self.database_path = database_path
         self.embedding_model = embedding_model
@@ -76,13 +76,21 @@ class RagIndex:
         )
         return connection
 
+    def _connect_read_only(self) -> sqlite3.Connection:
+        if not self.database_path.is_file():
+            raise FileNotFoundError(
+                f"Index RAG introuvable : {self.database_path}. Exécutez `python -m app.ingest`."
+            )
+        uri = f"{self.database_path.resolve().as_uri()}?mode=ro"
+        return sqlite3.connect(uri, uri=True)
+
     @staticmethod
     def _load_model(model_name: str):
         try:
             from fastembed import TextEmbedding
         except ImportError as error:
             raise RuntimeError(
-                "fastembed is required. Install project dependencies first."
+                "FastEmbed est requis. Installez d'abord les dépendances du projet."
             ) from error
         return TextEmbedding(model_name=model_name)
 
@@ -98,7 +106,9 @@ class RagIndex:
             if path.is_file() and path.suffix.lower() in {".md", ".txt"}
         )
         if not files:
-            raise FileNotFoundError(f"No Markdown or text documents found in {corpus_path}.")
+            raise FileNotFoundError(
+                f"Aucun document Markdown ou texte trouvé dans {corpus_path}."
+            )
 
         records: list[tuple[str, int, str]] = []
         for path in files:
@@ -113,7 +123,9 @@ class RagIndex:
         texts = [record[2] for record in records]
         embeddings = [vector.tolist() for vector in model.embed(texts)]
         if len(embeddings) != len(records):
-            raise RuntimeError("Embedding model returned an unexpected number of vectors.")
+            raise RuntimeError(
+                "Le modèle d'embeddings a retourné un nombre inattendu de vecteurs."
+            )
 
         with closing(self._connect()) as connection:
             with connection:
@@ -122,24 +134,32 @@ class RagIndex:
                     "INSERT INTO chunks (source, chunk_id, text, embedding) VALUES (?, ?, ?, ?)",
                     [
                         (source, chunk_id, text, json.dumps(embedding))
-                        for (source, chunk_id, text), embedding in zip(records, embeddings)
+                        for (source, chunk_id, text), embedding in zip(
+                            records,
+                            embeddings,
+                            strict=True,
+                        )
                     ],
                 )
         return len(records)
 
     def search(self, query: str, top_k: int = 4) -> list[SearchResult]:
-        if top_k <= 0:
-            raise ValueError("top_k must be positive.")
+        if type(top_k) is not int or not 1 <= top_k <= 5:
+            raise ValueError("top_k doit être compris entre 1 et 5.")
+        if not isinstance(query, str):
+            raise ValueError("La requête RAG doit être du texte.")
         if not query.strip():
             return []
+        if len(query) > 1000:
+            raise ValueError("La requête RAG ne peut pas dépasser 1000 caractères.")
 
-        with closing(self._connect()) as connection:
+        with closing(self._connect_read_only()) as connection:
             rows = connection.execute(
                 "SELECT source, chunk_id, text, embedding FROM chunks"
             ).fetchall()
         if not rows:
             raise RuntimeError(
-                "The RAG index is empty. Run `python -m app.ingest` before starting the agent."
+                "L'index RAG est vide. Exécutez `python -m app.ingest` avant de démarrer l'agent."
             )
 
         model = self._get_model()
