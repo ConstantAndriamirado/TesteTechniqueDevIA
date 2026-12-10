@@ -32,7 +32,11 @@ MAX_REQUEST_BYTES = 16_384
 class ChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    question: str = Field(min_length=1, max_length=4000)
+    question: str = Field(
+        min_length=1,
+        max_length=4000,
+        description="Question à poser à l'assistant, en 4 000 caractères maximum.",
+    )
 
     @field_validator("question")
     @classmethod
@@ -175,12 +179,16 @@ async def request_validation_error_handler(
     )
 
 
-@app.get("/health")
+@app.get("/health", summary="Vérifier l'état de l'API")
 async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.post("/chat")
+@app.post(
+    "/chat",
+    summary="Interroger l'assistant",
+    description="Répond à partir du corpus RAG et des outils MCP disponibles.",
+)
 @limiter.limit("10/minute")
 async def chat(
     request: Request,

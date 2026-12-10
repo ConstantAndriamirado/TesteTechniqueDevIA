@@ -3,6 +3,7 @@ import asyncio
 from httpx import ASGITransport, AsyncClient
 
 from app import api as api_module
+from app.api import RequestBodyLimitMiddleware
 
 
 class FakeAgent:
@@ -103,3 +104,40 @@ def test_chat_rejects_oversized_bodies_and_rate_limits(monkeypatch):
     rate_limited = [response for response in responses if response.status_code == 429]
     assert rate_limited
     assert rate_limited[0].json()["detail"].startswith("Trop de requêtes")
+
+
+def test_body_limit_also_applies_to_streamed_requests():
+    async def exercise():
+        async def app(scope, receive, send):
+            await receive()
+
+        async def receive():
+            return {"type": "http.request", "body": b"x" * 9, "more_body": False}
+
+        messages = []
+
+        async def send(message):
+            messages.append(message)
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0", "spec_version": "2.3"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": "/chat",
+            "raw_path": b"/chat",
+            "query_string": b"",
+            "root_path": "",
+            "headers": [],
+            "client": ("127.0.0.1", 12345),
+            "server": ("test", 80),
+        }
+        middleware = RequestBodyLimitMiddleware(app, max_bytes=8)
+        await middleware(scope, receive, send)
+        return messages
+
+    messages = asyncio.run(exercise())
+
+    assert messages[0]["type"] == "http.response.start"
+    assert messages[0]["status"] == 413
