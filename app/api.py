@@ -161,6 +161,7 @@ def _is_quota_exhausted(error: RateLimitError) -> bool:
             return (
                 provider_error.get("code") == "credit_balance_exhausted"
                 or provider_error.get("type") == "insufficient_quota"
+                or provider_error.get("status") == "RESOURCE_EXHAUSTED"
             )
     return False
 

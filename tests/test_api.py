@@ -1,6 +1,7 @@
 import asyncio
 from contextlib import closing
 
+import pytest
 from httpx import ASGITransport, AsyncClient, Request, Response
 from openai import RateLimitError
 
@@ -138,19 +139,26 @@ def test_chat_does_not_expose_internal_errors(monkeypatch):
     assert "secret" not in response.text
 
 
-def test_chat_maps_grouped_openai_quota_error_to_clear_service_response(monkeypatch):
+@pytest.mark.parametrize(
+    "error_body",
+    [
+        {
+            "error": {
+                "code": "credit_balance_exhausted",
+                "type": "insufficient_quota",
+            }
+        },
+        {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED"}},
+    ],
+)
+def test_chat_maps_grouped_quota_error_to_clear_service_response(monkeypatch, error_body):
     quota_error = RateLimitError(
         "provider raw secret",
         response=Response(
             429,
             request=Request("POST", "https://api.openai.com/v1/chat/completions"),
         ),
-        body={
-            "error": {
-                "code": "credit_balance_exhausted",
-                "type": "insufficient_quota",
-            }
-        },
+        body=error_body,
     )
 
     async def exercise():
