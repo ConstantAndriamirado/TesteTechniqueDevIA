@@ -38,19 +38,22 @@ recherche de service passe par MCP ; une question mixte peut appeler les deux.
 
 Deux clés distinctes sont nécessaires :
 
-1. **Clé du fournisseur LLM** : pour OpenAI, crée un compte sur
-   [platform.openai.com](https://platform.openai.com/), crée un projet, configure la
-   facturation ou les limites, puis génère une clé sur
-   [platform.openai.com/api-keys](https://platform.openai.com/api-keys). La clé n'est
-   affichée qu'à la création. Si tu utilises un autre fournisseur compatible OpenAI,
-   récupère sa clé, son URL de base et le nom exact d'un modèle qui prend en charge les
-   appels d'outils.
+1. **Clé du fournisseur LLM** : la configuration proposée utilise Gemini. Crée une clé
+   dans [Google AI Studio](https://aistudio.google.com/apikey). Le projet utilise le
+   [point de terminaison compatible avec les bibliothèques OpenAI](https://ai.google.dev/gemini-api/docs/openai),
+   qui prend en charge les appels d'outils. La clé va dans `OPENAI_API_KEY` malgré le
+   nom de cette variable. Pour un autre fournisseur compatible, remplace l'URL de base
+   et le nom du modèle.
 2. **Clé d'accès à cette application** : génère un secret local distinct, par exemple
    avec `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Il doit faire au
    moins 32 caractères et sera envoyé comme jeton Bearer aux requêtes `/chat`.
 
 Ne colle aucune de ces clés dans le dépôt, un ticket ou une conversation. Le fichier
-`.env` est ignoré par Git et reste local.
+`.env` est ignoré par Git et reste local. L'offre gratuite Gemini dépend du modèle et
+des limites du compte ; consulte les
+[tarifs et quotas actuels](https://ai.google.dev/gemini-api/docs/pricing). Sur l'offre
+gratuite, Google peut utiliser le contenu envoyé pour améliorer ses produits : n'envoie
+pas de données confidentielles.
 
 ## Installation sous Windows / PowerShell
 
@@ -66,10 +69,17 @@ notepad .env
 
 Dans `.env`, renseigne :
 
-- `OPENAI_API_KEY` : la clé secrète du fournisseur LLM.
-- `OPENAI_BASE_URL` : laisse vide pour OpenAI, sinon mets l'URL de base du fournisseur.
-- `OPENAI_MODEL` : le nom exact d'un modèle avec prise en charge des appels d'outils.
+- `OPENAI_API_KEY` : remplace le texte d'exemple par ta clé Gemini.
+- `OPENAI_BASE_URL` : `https://generativelanguage.googleapis.com/v1beta/openai/` pour
+  l'API compatible de Gemini.
+- `OPENAI_MODEL` : `gemini-flash-latest`, ou le nom exact d'un modèle disponible pour
+  ta clé et prenant en charge les appels d'outils.
 - `AGENT_API_KEY` : le jeton généré pour protéger l'API locale.
+
+Le nom `gemini-flash-latest` ne contient pas `:generateContent` : le client utilise
+`/chat/completions` sur l'URL compatible indiquée ci-dessus, pas l'API REST native
+`generateContent`. L'exemple `curl` natif de Google utilise une autre route et un autre
+format de requête.
 
 Les autres paramètres du modèle, du seuil RAG et des bases SQLite ont des valeurs par
 défaut dans `.env.example`. Ne partage jamais le contenu de `.env`.
