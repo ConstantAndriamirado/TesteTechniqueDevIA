@@ -1,1 +1,1 @@
-"""RAG and MCP demo assistant."""
+"""Assistant de démonstration combinant RAG et MCP."""
