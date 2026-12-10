@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Tableau de bord technique</title>
+  <style>
+    :root {
+      font-family: "Segoe UI", sans-serif;
+      color: #17212b;
+      background: #f3f6f9;
+      font-synthesis: none;
+      text-rendering: optimizeLegibility;
+      --accent: #145da0;
+      --border: #d7e0e8;
+      --muted: #526170;
+      --surface: #fff;
+    }
+
+    * { box-sizing: border-box; }
+
+    body { margin: 0; }
+
+    header {
+      padding: 2rem max(1.25rem, calc((100% - 1100px) / 2));
+      color: #fff;
+      background: #12324b;
+    }
+
+    h1, h2, h3, p { margin-top: 0; }
+    h1 { margin-bottom: .4rem; font-size: clamp(1.7rem, 4vw, 2.4rem); }
+    header p { margin-bottom: 0; color: #d9e7f2; }
+    main { width: min(1100px, calc(100% - 2rem)); margin: 1.5rem auto 3rem; }
+    section { margin-bottom: 1.25rem; }
+    h2 { margin-bottom: .8rem; font-size: 1.2rem; }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: .85rem;
+    }
+
+    .card, .panel {
+      padding: 1rem;
+      border: 1px solid var(--border);
+      border-radius: .7rem;
+      background: var(--surface);
+      box-shadow: 0 2px 8px #17212b0a;
+    }
+
+    .card h3 { margin-bottom: .55rem; font-size: 1rem; }
+    .value { display: block; margin-bottom: .3rem; font-size: 1.15rem; font-weight: 700; }
+    .description, .muted { color: var(--muted); font-size: .9rem; line-height: 1.5; }
+    .state { color: #17633a; }
+    .warning { color: #8a4b08; }
+    .architecture h3 { margin-bottom: .45rem; }
+    .architecture p { margin-bottom: 0; }
+    .field { display: grid; gap: .35rem; margin-bottom: .85rem; }
+    label { font-weight: 600; }
+    input, textarea, button {
+      width: 100%;
+      padding: .7rem .75rem;
+      border: 1px solid #9eacb8;
+      border-radius: .4rem;
+      font: inherit;
+    }
+
+    textarea { min-height: 100px; resize: vertical; }
+    button {
+      width: auto;
+      min-width: 150px;
+      color: #fff;
+      border-color: var(--accent);
+      background: var(--accent);
+      cursor: pointer;
+    }
+
+    button:disabled { opacity: .65; cursor: wait; }
+    .result { margin-top: 1rem; padding: 1rem; border-left: 4px solid var(--accent); background: #f3f7fb; }
+    .result[hidden] { display: none; }
+    .result pre { overflow-x: auto; margin-bottom: 0; white-space: pre-wrap; }
+    .tool-list { margin: .4rem 0 0; padding-left: 1.2rem; }
+    footer { color: var(--muted); font-size: .85rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Assistant de connaissances</h1>
+    <p>Tableau de bord : état des composants, explications techniques et test de conversation.</p>
+  </header>
+
+  <main>
+    <section aria-labelledby="status-heading">
+      <h2 id="status-heading">État du système</h2>
+      <div class="grid">
+        <article class="card">
+          <h3>API FastAPI</h3>
+          <strong class="value state" id="api-state">Chargement…</strong>
+          <p class="description" id="auth-state">Vérification de l’authentification Bearer.</p>
+        </article>
+        <article class="card">
+          <h3>Index documentaire RAG</h3>
+          <strong class="value" id="rag-state">Chargement…</strong>
+          <p class="description" id="rag-details">Passages SQLite et modèle d’embeddings local.</p>
+        </article>
+        <article class="card">
+          <h3>Fournisseur LLM</h3>
+          <strong class="value" id="llm-state">Chargement…</strong>
+          <p class="description" id="llm-details">Le quota n’est vérifié qu’au moment d’une requête.</p>
+        </article>
+        <article class="card">
+          <h3>Outils MCP</h3>
+          <strong class="value" id="mcp-state">Chargement…</strong>
+          <ul class="description tool-list" id="mcp-tools"></ul>
+        </article>
+      </div>
+      <p class="muted" id="status-message" role="status" aria-live="polite"></p>
+    </section>
+
+    <section aria-labelledby="architecture-heading">
+      <h2 id="architecture-heading">Comment les composants travaillent ensemble</h2>
+      <div class="grid">
+        <article class="card architecture">
+          <h3>1. API</h3>
+          <p class="description">FastAPI reçoit la question sur <code>POST /chat</code>, vérifie le jeton Bearer et limite le débit.</p>
+        </article>
+        <article class="card architecture">
+          <h3>2. RAG</h3>
+          <p class="description">FastEmbed transforme la question en vecteur ; SQLite fournit les passages documentaires les plus proches.</p>
+        </article>
+        <article class="card architecture">
+          <h3>3. MCP</h3>
+          <p class="description">Un sous-processus local expose les outils de calcul et de recherche de services via stdio.</p>
+        </article>
+        <article class="card architecture">
+          <h3>4. Modèle</h3>
+          <p class="description">Le fournisseur LLM choisit les outils, puis formule une réponse avec les résultats disponibles.</p>
+        </article>
+      </div>
+    </section>
+
+    <section aria-labelledby="chat-heading">
+      <h2 id="chat-heading">Tester une question</h2>
+      <div class="panel">
+        <form id="chat-form">
+          <div class="field">
+            <label for="api-key">Jeton local AGENT_API_KEY</label>
+            <input id="api-key" name="api-key" type="password" autocomplete="off" required>
+            <span class="muted">La clé est utilisée pour cette requête et n’est pas enregistrée par la page.</span>
+          </div>
+          <div class="field">
+            <label for="question">Question</label>
+            <textarea id="question" name="question" maxlength="4000" required>Quel est l'horaire du support ?</textarea>
+          </div>
+          <button id="submit-button" type="submit">Envoyer la question</button>
+        </form>
+        <div class="result" id="result" role="status" aria-live="polite" hidden>
+          <h3 id="result-heading">Résultat</h3>
+          <p id="result-message"></p>
+          <p id="answer"></p>
+          <h3>Trace des outils</h3>
+          <pre id="trace"></pre>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      L’état « clé configurée » confirme uniquement la présence d’une valeur. La validité du fournisseur et son quota ne sont testés qu’en envoyant une question.
+    </footer>
+  </main>
+
+  <script>
+    const statusMessage = document.querySelector("#status-message");
+
+    async function loadStatus() {
+      try {
+        const response = await fetch("/dashboard/status", { cache: "no-store" });
+        if (!response.ok) {
+          throw new Error(`Le diagnostic répond avec le statut HTTP ${response.status}.`);
+        }
+        const status = await response.json();
+        document.querySelector("#api-state").textContent = "Opérationnelle";
+        document.querySelector("#auth-state").textContent =
+          `Jeton Bearer ${status.auth.configured ? "configuré" : "à configurer"} · ${status.api.rate_limit_per_minute} requêtes/minute`;
+        document.querySelector("#rag-state").textContent = status.rag.available
+          ? `${status.rag.chunks} passages · ${status.rag.sources} source(s)`
+          : "Index absent";
+        document.querySelector("#rag-details").textContent =
+          `Embeddings : ${status.rag.embedding_model} · score minimum : ${status.rag.minimum_score}`;
+        document.querySelector("#llm-state").textContent = status.llm.configured
+          ? status.llm.model
+          : "Clé fournisseur absente";
+        document.querySelector("#llm-details").textContent =
+          "La clé est détectée, mais son quota et sa validité ne sont pas vérifiés ici.";
+        document.querySelector("#mcp-state").textContent =
+          `${status.mcp.tools.length} outils · transport ${status.mcp.transport}`;
+        const tools = document.querySelector("#mcp-tools");
+        tools.replaceChildren();
+        for (const tool of status.mcp.tools) {
+          const item = document.createElement("li");
+          item.textContent = `${tool.name} : ${tool.description}`;
+          tools.append(item);
+        }
+        statusMessage.textContent = "Diagnostic actualisé.";
+      } catch (error) {
+        statusMessage.textContent = `Diagnostic indisponible : ${error.message}`;
+      }
+    }
+
+    document.querySelector("#chat-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const button = document.querySelector("#submit-button");
+      const result = document.querySelector("#result");
+      const message = document.querySelector("#result-message");
+      const answer = document.querySelector("#answer");
+      const trace = document.querySelector("#trace");
+      button.disabled = true;
+      button.textContent = "Requête en cours…";
+      result.hidden = false;
+      message.textContent = "";
+      answer.textContent = "";
+      trace.textContent = "";
+
+      try {
+        const response = await fetch("/chat", {
+          method: "POST",
+          headers: {
+            "Authorization": `Bearer ${document.querySelector("#api-key").value}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ question: document.querySelector("#question").value })
+        });
+        const payload = await response.json();
+        if (!response.ok) {
+          const errorCode = response.headers.get("X-Error-Code");
+          document.querySelector("#result-heading").textContent =
+            `Échec HTTP ${response.status}${errorCode ? ` · ${errorCode}` : ""}`;
+          message.textContent = payload.detail || "La requête a échoué.";
+          if (errorCode === "llm_quota_exhausted") {
+            answer.textContent = "Action : vérifie la facturation et le quota de la clé fournisseur, ou configure un fournisseur compatible avec un quota actif.";
+          }
+          return;
+        }
+        document.querySelector("#result-heading").textContent = "Réponse reçue";
+        answer.textContent = payload.answer || "Le modèle n’a pas retourné de texte.";
+        trace.textContent = JSON.stringify(payload.trace || [], null, 2);
+      } catch (error) {
+        document.querySelector("#result-heading").textContent = "Connexion impossible";
+        message.textContent = error.message;
+      } finally {
+        button.disabled = false;
+        button.textContent = "Envoyer la question";
+      }
+    });
+
+    loadStatus();
+  </script>
+</body>
+</html>

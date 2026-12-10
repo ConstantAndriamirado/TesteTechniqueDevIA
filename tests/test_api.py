@@ -1,9 +1,12 @@
 import asyncio
+from contextlib import closing
 
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport, AsyncClient, Request, Response
+from openai import RateLimitError
 
 from app import api as api_module
 from app.api import RequestBodyLimitMiddleware
+from app.rag import RagIndex
 
 
 class FakeAgent:
@@ -14,6 +17,69 @@ class FakeAgent:
 class FailingAgent:
     async def answer(self, question):
         raise RuntimeError("Détail interne secret")
+
+
+class GroupedFailingAgent:
+    def __init__(self, error):
+        self.error = error
+
+    async def answer(self, question):
+        raise ExceptionGroup(
+            "Échec groupé",
+            [ExceptionGroup("Échec du sous-processus", [self.error])],
+        )
+
+
+def test_dashboard_serves_page_and_reports_safe_technical_status(monkeypatch, tmp_path):
+    database_path = tmp_path / "rag.sqlite3"
+    index = RagIndex(database_path, "modele-test")
+    with closing(index._connect()) as connection:
+        with connection:
+            connection.executemany(
+                """
+                INSERT INTO chunks (source, chunk_id, text, embedding)
+                VALUES (?, ?, ?, ?)
+                """,
+                [
+                    ("guide.md", 0, "Passage un", "[]"),
+                    ("guide.md", 1, "Passage deux", "[]"),
+                ],
+            )
+
+    monkeypatch.setattr(api_module, "AGENT_API_KEY", "a" * 32)
+    monkeypatch.setattr(api_module, "OPENAI_API_KEY", "fournisseur-secret")
+    monkeypatch.setattr(api_module, "OPENAI_MODEL", "modele-test")
+    monkeypatch.setattr(api_module, "RAG_DB_PATH", database_path)
+    monkeypatch.setattr(api_module, "RAG_EMBEDDING_MODEL", "embeddings-test")
+
+    async def exercise():
+        async with api_module.app.router.lifespan_context(api_module.app):
+            async with AsyncClient(
+                transport=ASGITransport(app=api_module.app),
+                base_url="http://test",
+            ) as client:
+                page = await client.get("/")
+                status = await client.get("/dashboard/status")
+        return page, status
+
+    page, status = asyncio.run(exercise())
+
+    assert page.status_code == 200
+    assert "Tableau de bord technique" in page.text
+    assert status.status_code == 200
+    assert "fournisseur-secret" not in status.text
+    assert status.json()["auth"]["configured"] is True
+    assert status.json()["llm"] == {
+        "configured": True,
+        "model": "modele-test",
+        "quota_checked": False,
+    }
+    assert status.json()["rag"]["chunks"] == 2
+    assert status.json()["rag"]["sources"] == 1
+    assert [tool["name"] for tool in status.json()["mcp"]["tools"]] == [
+        "calculate",
+        "search_services",
+    ]
 
 
 def test_chat_requires_a_strong_bearer_key_and_valid_question(monkeypatch):
@@ -70,6 +136,44 @@ def test_chat_does_not_expose_internal_errors(monkeypatch):
 
     assert response.status_code == 502
     assert "secret" not in response.text
+
+
+def test_chat_maps_grouped_openai_quota_error_to_clear_service_response(monkeypatch):
+    quota_error = RateLimitError(
+        "provider raw secret",
+        response=Response(
+            429,
+            request=Request("POST", "https://api.openai.com/v1/chat/completions"),
+        ),
+        body={
+            "error": {
+                "code": "credit_balance_exhausted",
+                "type": "insufficient_quota",
+            }
+        },
+    )
+
+    async def exercise():
+        async with api_module.app.router.lifespan_context(api_module.app):
+            api_module.app.state.agent = GroupedFailingAgent(quota_error)
+            async with AsyncClient(
+                transport=ASGITransport(app=api_module.app),
+                base_url="http://test",
+            ) as client:
+                return await client.post(
+                    "/chat",
+                    headers={"Authorization": f"Bearer {'d' * 32}"},
+                    json={"question": "Bonjour"},
+                )
+
+    monkeypatch.setattr(api_module, "AGENT_API_KEY", "d" * 32)
+    monkeypatch.setattr(api_module, "OPENAI_API_KEY", "test-key")
+    response = asyncio.run(exercise())
+
+    assert response.status_code == 503
+    assert response.headers["x-error-code"] == "llm_quota_exhausted"
+    assert "crédits" in response.json()["detail"]
+    assert "provider raw secret" not in response.text
 
 
 def test_chat_rejects_oversized_bodies_and_rate_limits(monkeypatch):

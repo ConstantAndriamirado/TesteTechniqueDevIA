@@ -1,13 +1,14 @@
 import logging
 import secrets
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from mcp.shared.exceptions import McpError
-from openai import OpenAIError
+from openai import OpenAIError, RateLimitError
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
@@ -19,6 +20,7 @@ from app.rag import RagIndex
 from app.settings import (
     AGENT_API_KEY,
     OPENAI_API_KEY,
+    OPENAI_MODEL,
     RAG_DB_PATH,
     RAG_EMBEDDING_MODEL,
     RAG_MIN_SCORE,
@@ -27,6 +29,7 @@ from app.settings import (
 logger = logging.getLogger(__name__)
 limiter = Limiter(key_func=get_remote_address, default_limits=["10/minute"])
 MAX_REQUEST_BYTES = 16_384
+DASHBOARD_PATH = Path(__file__).with_name("dashboard.html")
 
 
 class ChatRequest(BaseModel):
@@ -136,6 +139,58 @@ class RequestTooLarge(Exception):
     pass
 
 
+def _find_service_error(error: ExceptionGroup) -> Exception | None:
+    for nested_error in error.exceptions:
+        if isinstance(nested_error, ExceptionGroup):
+            service_error = _find_service_error(nested_error)
+            if service_error is not None:
+                return service_error
+        elif isinstance(nested_error, (McpError, OpenAIError, OSError, RuntimeError)):
+            return nested_error
+    return None
+
+
+def _is_quota_exhausted(error: RateLimitError) -> bool:
+    if error.code == "credit_balance_exhausted":
+        return True
+
+    body = error.body
+    if isinstance(body, dict):
+        provider_error = body.get("error")
+        if isinstance(provider_error, dict):
+            return (
+                provider_error.get("code") == "credit_balance_exhausted"
+                or provider_error.get("type") == "insufficient_quota"
+            )
+    return False
+
+
+def _service_failure(error: Exception) -> HTTPException:
+    if isinstance(error, RateLimitError):
+        if _is_quota_exhausted(error):
+            return HTTPException(
+                status_code=503,
+                detail=(
+                    "Le quota ou les crédits du fournisseur LLM sont épuisés. "
+                    "Vérifiez la facturation et les limites de votre compte."
+                ),
+                headers={"X-Error-Code": "llm_quota_exhausted"},
+            )
+        return HTTPException(
+            status_code=503,
+            detail=(
+                "Le fournisseur LLM limite temporairement les requêtes. "
+                "Réessayez plus tard."
+            ),
+            headers={"X-Error-Code": "llm_rate_limited"},
+        )
+    return HTTPException(
+        status_code=502,
+        detail="Un service de modèle ou un outil est momentanément indisponible.",
+        headers={"X-Error-Code": "upstream_service_unavailable"},
+    )
+
+
 async def rate_limit_exceeded_handler(
     request: Request,
     exception: RateLimitExceeded,
@@ -184,6 +239,51 @@ async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+@app.get("/", include_in_schema=False)
+async def dashboard() -> FileResponse:
+    return FileResponse(DASHBOARD_PATH, media_type="text/html")
+
+
+@app.get("/dashboard/status", summary="Consulter l'état technique du projet")
+async def dashboard_status() -> dict[str, Any]:
+    rag_stats = RagIndex(
+        database_path=RAG_DB_PATH,
+        embedding_model=RAG_EMBEDDING_MODEL,
+        minimum_score=RAG_MIN_SCORE,
+    ).stats()
+    return {
+        "api": {
+            "status": "ok",
+            "authentication": "Bearer",
+            "rate_limit_per_minute": 10,
+        },
+        "auth": {"configured": len(AGENT_API_KEY) >= 32},
+        "llm": {
+            "configured": bool(OPENAI_API_KEY),
+            "model": OPENAI_MODEL,
+            "quota_checked": False,
+        },
+        "rag": {
+            **rag_stats,
+            "embedding_model": RAG_EMBEDDING_MODEL,
+            "minimum_score": RAG_MIN_SCORE,
+        },
+        "mcp": {
+            "transport": "stdio",
+            "tools": [
+                {
+                    "name": "calculate",
+                    "description": "Calcul arithmétique restreint.",
+                },
+                {
+                    "name": "search_services",
+                    "description": "Recherche dans le catalogue SQLite en lecture seule.",
+                },
+            ],
+        },
+    }
+
+
 @app.post(
     "/chat",
     summary="Interroger l'assistant",
@@ -204,7 +304,13 @@ async def chat(
         return await app.state.agent.answer(payload.question)
     except (McpError, OpenAIError, OSError, RuntimeError) as error:
         logger.error("Échec du traitement (%s).", type(error).__name__)
-        raise HTTPException(
-            status_code=502,
-            detail="Un service de modèle ou un outil est momentanément indisponible.",
-        ) from error
+        raise _service_failure(error) from error
+    except ExceptionGroup as error:
+        service_error = _find_service_error(error)
+        if service_error is None:
+            raise
+        if isinstance(service_error, RateLimitError) and _is_quota_exhausted(service_error):
+            logger.warning("Le fournisseur LLM a refusé la requête : quota épuisé.")
+        else:
+            logger.error("Échec du traitement (%s).", type(service_error).__name__)
+        raise _service_failure(service_error) from error
