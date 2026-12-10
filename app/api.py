@@ -1,18 +1,145 @@
+import logging
+import secrets
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from mcp.shared.exceptions import McpError
 from openai import OpenAIError
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from slowapi import Limiter
+from slowapi.errors import RateLimitExceeded
+from slowapi.util import get_remote_address
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.agent import Agent
 from app.rag import RagIndex
-from app.settings import RAG_DB_PATH, RAG_EMBEDDING_MODEL, RAG_MIN_SCORE
+from app.settings import (
+    AGENT_API_KEY,
+    OPENAI_API_KEY,
+    RAG_DB_PATH,
+    RAG_EMBEDDING_MODEL,
+    RAG_MIN_SCORE,
+)
+
+logger = logging.getLogger(__name__)
+limiter = Limiter(key_func=get_remote_address, default_limits=["10/minute"])
+MAX_REQUEST_BYTES = 16_384
 
 
 class ChatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     question: str = Field(min_length=1, max_length=4000)
+
+    @field_validator("question")
+    @classmethod
+    def reject_blank_question(cls, value: str) -> str:
+        question = value.strip()
+        if not question:
+            raise ValueError("La question ne peut pas être vide.")
+        return question
+
+
+def require_agent_api_key(
+    authorization: Annotated[str | None, Header()] = None,
+) -> None:
+    if len(AGENT_API_KEY) < 32:
+        raise HTTPException(
+            status_code=503,
+            detail="La clé d'accès à l'API doit contenir au moins 32 caractères.",
+        )
+
+    scheme, separator, provided_key = (authorization or "").partition(" ")
+    if (
+        scheme.lower() != "bearer"
+        or not separator
+        or len(provided_key) > 256
+        or not secrets.compare_digest(
+            provided_key.encode("utf-8"),
+            AGENT_API_KEY.encode("utf-8"),
+        )
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail="Authentification requise.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
+class RequestBodyLimitMiddleware:
+    def __init__(self, app: ASGIApp, max_bytes: int = MAX_REQUEST_BYTES) -> None:
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        content_length = next(
+            (value for key, value in scope["headers"] if key.lower() == b"content-length"),
+            None,
+        )
+        if content_length is not None:
+            try:
+                declared_size = int(content_length)
+            except ValueError:
+                await JSONResponse(
+                    status_code=400,
+                    content={"detail": "En-tête Content-Length invalide."},
+                )(scope, receive, send)
+                return
+            if declared_size > self.max_bytes:
+                await JSONResponse(
+                    status_code=413,
+                    content={"detail": "La requête dépasse la taille maximale autorisée."},
+                )(scope, receive, send)
+                return
+
+        body_size = 0
+        response_started = False
+
+        async def receive_with_limit() -> Message:
+            nonlocal body_size
+            message = await receive()
+            if message["type"] == "http.request":
+                body_size += len(message.get("body", b""))
+                if body_size > self.max_bytes:
+                    raise RequestTooLarge
+            return message
+
+        async def track_response(message: Message) -> None:
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, receive_with_limit, track_response)
+        except RequestTooLarge:
+            if response_started:
+                raise
+            await JSONResponse(
+                status_code=413,
+                content={"detail": "La requête dépasse la taille maximale autorisée."},
+            )(scope, receive, send)
+
+
+class RequestTooLarge(Exception):
+    pass
+
+
+async def rate_limit_exceeded_handler(
+    request: Request,
+    exception: RateLimitExceeded,
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=429,
+        content={"detail": "Trop de requêtes. Réessayez dans une minute."},
+    )
 
 
 @asynccontextmanager
@@ -28,10 +155,24 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="MadaTech Knowledge Agent",
+    title="Assistant de connaissances MadaTech",
     description="Démo RAG + MCP pour une entreprise informatique fictive.",
     lifespan=lifespan,
 )
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
+app.add_middleware(RequestBodyLimitMiddleware)
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_error_handler(
+    request: Request,
+    exception: RequestValidationError,
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=422,
+        content={"detail": "La requête ne respecte pas le format attendu."},
+    )
 
 
 @app.get("/health")
@@ -40,8 +181,22 @@ async def health() -> dict[str, str]:
 
 
 @app.post("/chat")
-async def chat(request: ChatRequest) -> dict[str, Any]:
+@limiter.limit("10/minute")
+async def chat(
+    request: Request,
+    payload: ChatRequest,
+    _: Annotated[None, Depends(require_agent_api_key)],
+) -> dict[str, Any]:
+    if not OPENAI_API_KEY:
+        raise HTTPException(
+            status_code=503,
+            detail="Le fournisseur de modèle LLM n'est pas configuré.",
+        )
     try:
-        return await app.state.agent.answer(request.question)
+        return await app.state.agent.answer(payload.question)
     except (McpError, OpenAIError, OSError, RuntimeError) as error:
-        raise HTTPException(status_code=502, detail=str(error)) from error
+        logger.error("Échec du traitement (%s).", type(error).__name__)
+        raise HTTPException(
+            status_code=502,
+            detail="Un service de modèle ou un outil est momentanément indisponible.",
+        ) from error
