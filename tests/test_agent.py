@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from app import agent as agent_module
 from app.agent import Agent
-from app.rag import RagIndex
+from app.rag import RagIndex, SearchResult
 
 
 def test_mcp_process_does_not_inherit_provider_secret(monkeypatch):
@@ -39,10 +39,12 @@ def test_agent_calls_mcp_tool_and_records_trace(monkeypatch, tmp_path):
     class FakeCompletions:
         def __init__(self):
             self.call_count = 0
+            self.initial_messages = None
 
         async def create(self, **kwargs):
             self.call_count += 1
             if self.call_count == 1:
+                self.initial_messages = kwargs["messages"]
                 tool_call = SimpleNamespace(
                     id="call-1",
                     function=SimpleNamespace(
@@ -63,6 +65,10 @@ def test_agent_calls_mcp_tool_and_records_trace(monkeypatch, tmp_path):
 
     monkeypatch.setattr(agent_module, "OPENAI_API_KEY", "test-key")
     monkeypatch.setattr(agent_module, "AsyncOpenAI", FakeAsyncOpenAI)
+    history = [
+        {"role": "user", "content": "Question précédente"},
+        {"role": "assistant", "content": "Réponse précédente"},
+    ]
 
     result = asyncio.run(
         Agent(
@@ -70,9 +76,80 @@ def test_agent_calls_mcp_tool_and_records_trace(monkeypatch, tmp_path):
                 database_path=tmp_path / "unused.sqlite3",
                 embedding_model="unused-in-this-test",
             )
-        ).answer("Combien font 17 % de 240000 ?")
+        ).answer("Combien font 17 % de 240000 ?", history)
     )
 
     assert result["answer"] == "40 800 MGA."
-    assert result["trace"] == [{"tool": "mcp_calculate", "status": "ok"}]
+    assert result["trace"] == [
+        {
+            "tool": "mcp_calculate",
+            "status": "ok",
+            "files": ["app/mcp_server.py"],
+        }
+    ]
     assert completions.call_count == 2
+    assert completions.initial_messages[1:3] == history
+    assert completions.initial_messages[3] == {
+        "role": "user",
+        "content": "Combien font 17 % de 240000 ?",
+    }
+
+
+def test_agent_records_rag_files_citations_and_scores(monkeypatch, tmp_path):
+    class FakeRagIndex:
+        database_path = tmp_path / "rag.sqlite3"
+
+        def search(self, query, top_k):
+            return [
+                SearchResult(
+                    source="02_support.md",
+                    chunk_id=1,
+                    text="Du lundi au vendredi.",
+                    score=0.87654,
+                )
+            ]
+
+    class FakeCompletions:
+        def __init__(self):
+            self.call_count = 0
+
+        async def create(self, **kwargs):
+            self.call_count += 1
+            if self.call_count == 1:
+                tool_call = SimpleNamespace(
+                    id="call-rag",
+                    function=SimpleNamespace(
+                        name="search_internal_docs",
+                        arguments=json.dumps({"query": "horaire support"}),
+                    ),
+                )
+                message = FakeMessage(tool_calls=[tool_call])
+            else:
+                message = FakeMessage(content="Le support ouvre à 08:00.")
+            return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+
+    completions = FakeCompletions()
+
+    class FakeAsyncOpenAI:
+        def __init__(self, **kwargs):
+            self.chat = SimpleNamespace(completions=completions)
+
+    monkeypatch.setattr(agent_module, "OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr(agent_module, "AsyncOpenAI", FakeAsyncOpenAI)
+
+    result = asyncio.run(Agent(FakeRagIndex()).answer("Quel est l'horaire ?"))
+
+    assert result["trace"] == [
+        {
+            "tool": "search_internal_docs",
+            "status": "ok",
+            "files": ["02_support.md", "rag.sqlite3"],
+            "sources": [
+                {
+                    "file": "02_support.md",
+                    "citation": "02_support.md#chunk-1",
+                    "score": 0.8765,
+                }
+            ],
+        }
+    ]

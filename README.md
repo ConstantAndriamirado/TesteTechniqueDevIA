@@ -104,9 +104,14 @@ Authorization: Bearer <valeur de AGENT_API_KEY>
 ```
 
 Le tableau de bord est disponible sur [http://127.0.0.1:8000/](http://127.0.0.1:8000/).
-Il affiche l'état de l'API, la taille de l'index RAG, le modèle configuré et les outils
-MCP. Il permet aussi de poser une question ; sa clé d'accès n'est pas enregistrée par
-la page. Le quota du fournisseur LLM n'est vérifié qu'au moment d'envoyer une question.
+Il propose une interface de discussion et un panneau technique avec l'état de l'API,
+la taille de l'index RAG, le modèle configuré, les outils appelés, les fichiers utilisés,
+les sources, les citations et les scores de pertinence. Les quatre derniers échanges
+sont conservés en mémoire dans la page et envoyés avec la question suivante ; ils sont
+effacés en démarrant une nouvelle conversation ou en rechargeant la page. Le jeton d'accès
+n'est pas enregistré par la page : sa valeur est définie par `AGENT_API_KEY` dans `.env`,
+et doit être saisie dans la page à chaque rechargement. Le quota du fournisseur LLM n'est
+vérifié qu'au moment d'envoyer une question.
 
 Exemple PowerShell :
 

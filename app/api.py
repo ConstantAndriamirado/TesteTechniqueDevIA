@@ -2,7 +2,7 @@ import logging
 import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -32,6 +32,21 @@ MAX_REQUEST_BYTES = 16_384
 DASHBOARD_PATH = Path(__file__).with_name("dashboard.html")
 
 
+class ConversationMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=1200)
+
+    @field_validator("content")
+    @classmethod
+    def reject_blank_content(cls, value: str) -> str:
+        content = value.strip()
+        if not content:
+            raise ValueError("Le message ne peut pas être vide.")
+        return content
+
+
 class ChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -39,6 +54,11 @@ class ChatRequest(BaseModel):
         min_length=1,
         max_length=4000,
         description="Question à poser à l'assistant, en 4 000 caractères maximum.",
+    )
+    history: list[ConversationMessage] = Field(
+        default_factory=list,
+        max_length=8,
+        description="Au plus quatre échanges précédents.",
     )
 
     @field_validator("question")
@@ -302,7 +322,8 @@ async def chat(
             detail="Le fournisseur de modèle LLM n'est pas configuré.",
         )
     try:
-        return await app.state.agent.answer(payload.question)
+        history = [message.model_dump() for message in payload.history]
+        return await app.state.agent.answer(payload.question, history)
     except (McpError, OpenAIError, OSError, RuntimeError) as error:
         logger.error("Échec du traitement (%s).", type(error).__name__)
         raise _service_failure(error) from error

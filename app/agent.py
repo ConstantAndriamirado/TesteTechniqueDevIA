@@ -49,7 +49,11 @@ class Agent:
     def __init__(self, rag_index: RagIndex) -> None:
         self.rag_index = rag_index
 
-    async def answer(self, question: str) -> dict[str, Any]:
+    async def answer(
+        self,
+        question: str,
+        history: list[dict[str, str]] | None = None,
+    ) -> dict[str, Any]:
         if not OPENAI_API_KEY:
             raise RuntimeError("La clé du fournisseur LLM n'est pas configurée.")
         client = AsyncOpenAI(
@@ -64,9 +68,10 @@ class Agent:
             cwd=str(PROJECT_ROOT),
             env=_mcp_environment(),
         )
-        trace: list[dict[str, str]] = []
+        trace: list[dict[str, Any]] = []
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": SYSTEM_PROMPT},
+            *(history or []),
             {"role": "user", "content": question},
         ]
 
@@ -145,10 +150,28 @@ class Agent:
                                         top_k,
                                     )
                                     result: Any = format_search_results(results)
+                                    sources = [
+                                        {
+                                            "file": search_result.source,
+                                            "citation": (
+                                                f"{search_result.source}"
+                                                f"#chunk-{search_result.chunk_id}"
+                                            ),
+                                            "score": round(search_result.score, 4),
+                                        }
+                                        for search_result in results
+                                    ]
                                     trace.append(
                                         {
                                             "tool": name,
                                             "status": "ok" if results else "no_match",
+                                            "files": sorted(
+                                                {
+                                                    self.rag_index.database_path.name,
+                                                    *(source["file"] for source in sources),
+                                                }
+                                            ),
+                                            "sources": sources,
                                         }
                                     )
                                 elif (
@@ -167,7 +190,16 @@ class Agent:
                                     status = (
                                         "error" if mcp_result.isError or has_error else "ok"
                                     )
-                                    trace.append({"tool": name, "status": status})
+                                    files = ["app/mcp_server.py"]
+                                    if mcp_name == "search_services":
+                                        files.append(MCP_DB_PATH.name)
+                                    trace.append(
+                                        {
+                                            "tool": name,
+                                            "status": status,
+                                            "files": files,
+                                        }
+                                    )
                                 else:
                                     result = {"error": f"Outil inconnu : {name}"}
                                     trace.append({"tool": name, "status": "error"})

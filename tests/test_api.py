@@ -11,12 +11,16 @@ from app.rag import RagIndex
 
 
 class FakeAgent:
-    async def answer(self, question):
+    def __init__(self):
+        self.history = None
+
+    async def answer(self, question, history=None):
+        self.history = history
         return {"answer": f"Réponse à : {question}", "trace": []}
 
 
 class FailingAgent:
-    async def answer(self, question):
+    async def answer(self, question, history=None):
         raise RuntimeError("Détail interne secret")
 
 
@@ -24,7 +28,7 @@ class GroupedFailingAgent:
     def __init__(self, error):
         self.error = error
 
-    async def answer(self, question):
+    async def answer(self, question, history=None):
         raise ExceptionGroup(
             "Échec groupé",
             [ExceptionGroup("Échec du sous-processus", [self.error])],
@@ -66,7 +70,8 @@ def test_dashboard_serves_page_and_reports_safe_technical_status(monkeypatch, tm
     page, status = asyncio.run(exercise())
 
     assert page.status_code == 200
-    assert "Tableau de bord technique" in page.text
+    assert "Assistant de connaissances" in page.text
+    assert "Sources et citations" in page.text
     assert status.status_code == 200
     assert "fournisseur-secret" not in status.text
     assert status.json()["auth"]["configured"] is True
@@ -86,7 +91,8 @@ def test_dashboard_serves_page_and_reports_safe_technical_status(monkeypatch, tm
 def test_chat_requires_a_strong_bearer_key_and_valid_question(monkeypatch):
     async def exercise():
         async with api_module.app.router.lifespan_context(api_module.app):
-            api_module.app.state.agent = FakeAgent()
+            agent = FakeAgent()
+            api_module.app.state.agent = agent
             async with AsyncClient(
                 transport=ASGITransport(app=api_module.app),
                 base_url="http://test",
@@ -103,14 +109,36 @@ def test_chat_requires_a_strong_bearer_key_and_valid_question(monkeypatch):
                 authorized = await client.post(
                     "/chat",
                     headers={"Authorization": f"Bearer {'a' * 32}"},
-                    json={"question": " Bonjour "},
+                    json={
+                        "question": " Bonjour ",
+                        "history": [
+                            {"role": "user", "content": "Question précédente"},
+                            {"role": "assistant", "content": "Réponse précédente"},
+                        ],
+                    },
+                )
+                excessive_history = await client.post(
+                    "/chat",
+                    headers={"Authorization": f"Bearer {'a' * 32}"},
+                    json={
+                        "question": "Bonjour",
+                        "history": [
+                            {"role": "user", "content": "Message précédent"}
+                            for _ in range(9)
+                        ],
+                    },
                 )
 
         assert unconfigured.status_code == 503
         assert unauthorized.status_code == 401
         assert invalid_question.status_code == 422
         assert authorized.status_code == 200
+        assert excessive_history.status_code == 422
         assert authorized.json()["answer"] == "Réponse à : Bonjour"
+        assert agent.history == [
+            {"role": "user", "content": "Question précédente"},
+            {"role": "assistant", "content": "Réponse précédente"},
+        ]
 
     monkeypatch.setattr(api_module, "AGENT_API_KEY", "short")
     asyncio.run(exercise())
