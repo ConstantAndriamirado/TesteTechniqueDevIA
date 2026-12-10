@@ -1,8 +1,8 @@
 # MadaTech Services — présentation (entreprise fictive)
 
 MadaTech Services est une entreprise fictive créée uniquement pour démontrer
-l'assistant. Les informations de ce corpus ne décrivent pas entreprise fictive ni une entreprise
-réelle.
+l'assistant. Les informations du corpus sont synthétiques et ne décrivent aucune
+entreprise réelle.
 
 L'entreprise propose de l'assistance informatique, de la maintenance préventive et de
 l'hébergement applicatif. Les informations commerciales détaillées et les tarifs de
