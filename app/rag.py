@@ -1,0 +1,171 @@
+import json
+import math
+import sqlite3
+from contextlib import closing
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterable, Sequence
+
+
+@dataclass(frozen=True)
+class SearchResult:
+    source: str
+    chunk_id: int
+    text: str
+    score: float
+
+
+def chunk_text(text: str, max_chars: int = 500, overlap: int = 80) -> list[str]:
+    if max_chars <= 0 or overlap < 0 or overlap >= max_chars:
+        raise ValueError("Require max_chars > overlap >= 0.")
+
+    text = " ".join(text.split())
+    chunks: list[str] = []
+    start = 0
+    while start < len(text):
+        end = min(start + max_chars, len(text))
+        if end < len(text):
+            boundary = text.rfind(" ", start + max_chars // 2, end)
+            if boundary > start:
+                end = boundary
+        chunk = text[start:end].strip()
+        if chunk:
+            chunks.append(chunk)
+        if end == len(text):
+            break
+        start = max(start + 1, end - overlap)
+    return chunks
+
+
+def cosine_similarity(left: Sequence[float], right: Sequence[float]) -> float:
+    if len(left) != len(right) or not left:
+        raise ValueError("Vectors must have the same non-zero length.")
+    dot = math.fsum(a * b for a, b in zip(left, right))
+    left_norm = math.sqrt(math.fsum(value * value for value in left))
+    right_norm = math.sqrt(math.fsum(value * value for value in right))
+    if left_norm == 0 or right_norm == 0:
+        return 0.0
+    return dot / (left_norm * right_norm)
+
+
+class RagIndex:
+    def __init__(
+        self,
+        database_path: Path,
+        embedding_model: str,
+        minimum_score: float = 0.25,
+    ) -> None:
+        self.database_path = database_path
+        self.embedding_model = embedding_model
+        self.minimum_score = minimum_score
+        self._model = None
+
+    def _connect(self) -> sqlite3.Connection:
+        self.database_path.parent.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(self.database_path)
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS chunks (
+                source TEXT NOT NULL,
+                chunk_id INTEGER NOT NULL,
+                text TEXT NOT NULL,
+                embedding TEXT NOT NULL,
+                PRIMARY KEY (source, chunk_id)
+            )
+            """
+        )
+        return connection
+
+    @staticmethod
+    def _load_model(model_name: str):
+        try:
+            from fastembed import TextEmbedding
+        except ImportError as error:
+            raise RuntimeError(
+                "fastembed is required. Install project dependencies first."
+            ) from error
+        return TextEmbedding(model_name=model_name)
+
+    def _get_model(self):
+        if self._model is None:
+            self._model = self._load_model(self.embedding_model)
+        return self._model
+
+    def ingest(self, corpus_path: Path) -> int:
+        files = sorted(
+            path
+            for path in corpus_path.rglob("*")
+            if path.is_file() and path.suffix.lower() in {".md", ".txt"}
+        )
+        if not files:
+            raise FileNotFoundError(f"No Markdown or text documents found in {corpus_path}.")
+
+        records: list[tuple[str, int, str]] = []
+        for path in files:
+            source = path.relative_to(corpus_path).as_posix()
+            content = path.read_text(encoding="utf-8")
+            records.extend(
+                (source, index, chunk)
+                for index, chunk in enumerate(chunk_text(content))
+            )
+
+        model = self._get_model()
+        texts = [record[2] for record in records]
+        embeddings = [vector.tolist() for vector in model.embed(texts)]
+        if len(embeddings) != len(records):
+            raise RuntimeError("Embedding model returned an unexpected number of vectors.")
+
+        with closing(self._connect()) as connection:
+            with connection:
+                connection.execute("DELETE FROM chunks")
+                connection.executemany(
+                    "INSERT INTO chunks (source, chunk_id, text, embedding) VALUES (?, ?, ?, ?)",
+                    [
+                        (source, chunk_id, text, json.dumps(embedding))
+                        for (source, chunk_id, text), embedding in zip(records, embeddings)
+                    ],
+                )
+        return len(records)
+
+    def search(self, query: str, top_k: int = 4) -> list[SearchResult]:
+        if top_k <= 0:
+            raise ValueError("top_k must be positive.")
+        if not query.strip():
+            return []
+
+        with closing(self._connect()) as connection:
+            rows = connection.execute(
+                "SELECT source, chunk_id, text, embedding FROM chunks"
+            ).fetchall()
+        if not rows:
+            raise RuntimeError(
+                "The RAG index is empty. Run `python -m app.ingest` before starting the agent."
+            )
+
+        model = self._get_model()
+        query_vector = next(model.embed([query])).tolist()
+        results = [
+            SearchResult(
+                source=source,
+                chunk_id=chunk_id,
+                text=text,
+                score=cosine_similarity(query_vector, json.loads(embedding)),
+            )
+            for source, chunk_id, text, embedding in rows
+        ]
+        return [
+            result
+            for result in sorted(results, key=lambda item: item.score, reverse=True)[:top_k]
+            if result.score >= self.minimum_score
+        ]
+
+
+def format_search_results(results: Iterable[SearchResult]) -> list[dict[str, object]]:
+    return [
+        {
+            "citation": f"{result.source}#chunk-{result.chunk_id}",
+            "score": round(result.score, 4),
+            "text": result.text,
+        }
+        for result in results
+    ]
