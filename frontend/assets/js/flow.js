@@ -3,7 +3,7 @@ const components = {
     index: "01",
     title: "Interface web",
     description:
-      "Le navigateur affiche le chat et les détails techniques. Il envoie la question courante à l'API, puis lit les événements SSE pour afficher le texte au fil de sa génération.",
+      "Le navigateur affiche le chat et les détails techniques. Il envoie la question courante à l'API, puis lit les événements SSE d'avancement, de réponse et de trace.",
     files: [
       ["frontend/index.html", "Structure de la page du chat."],
       ["frontend/assets/css/dashboard.css", "Styles de l'interface du chat."],
@@ -28,7 +28,7 @@ const components = {
     index: "03",
     title: "Agent IA",
     description:
-      "L'agent prépare l'invite sans ancien historique, demande au modèle de choisir les outils, exécute les appels autorisés et transmet la réponse finale au flux.",
+      "L'agent recherche d'abord les passages RAG localement, les joint à la question, puis demande au modèle de choisir les outils MCP nécessaires.",
     files: [
       ["app/agent.py", "Orchestration du modèle, du RAG et de MCP."],
       ["app/settings.py", "Fournisseur, modèle et chemins locaux."],
@@ -39,7 +39,7 @@ const components = {
     index: "04",
     title: "Modèle de langage",
     description:
-      "Le fournisseur compatible OpenAI reçoit la question et les résultats d'outils nécessaires. Il choisit éventuellement un outil, puis rédige la réponse. Les secrets ne sont pas affichés sur cette page.",
+      "Le fournisseur compatible OpenAI reçoit la question et les extraits RAG trouvés. Il peut demander un outil MCP avant de rédiger la réponse. Les secrets ne sont pas affichés sur cette page.",
     files: [
       [".env", "Configuration locale ignorée par Git : OPENAI_API_KEY, OPENAI_BASE_URL et OPENAI_MODEL."],
       ["app/settings.py", "Lecture et valeurs par défaut de la configuration."],
@@ -50,10 +50,10 @@ const components = {
     index: "05",
     title: "Recherche RAG",
     description:
-      "L'agent demande des passages pertinents. Le texte de la question est converti en vecteur localement, comparé aux vecteurs SQLite et retourné avec une citation et un score.",
+      "Avant l'appel au modèle, la question est convertie en vecteur localement puis comparée aux vecteurs SQLite. Les passages pertinents et leurs citations sont joints à la question sans appel LLM supplémentaire.",
     files: [
       ["app/rag.py", "Embeddings, similarité, recherche et citations."],
-      ["app/agent.py", "Appel de search_internal_docs et trace des sources."],
+      ["app/agent.py", "Recherche locale préalable et trace des sources."],
       ["data/rag.sqlite3", "Index généré : textes découpés et vecteurs."],
     ],
   },

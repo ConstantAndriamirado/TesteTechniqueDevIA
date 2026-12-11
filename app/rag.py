@@ -15,6 +15,9 @@ class SearchResult:
     score: float
 
 
+MAX_RAG_QUERY_LENGTH = 1000
+
+
 def chunk_text(text: str, max_chars: int = 500, overlap: int = 80) -> list[str]:
     if max_chars <= 0 or overlap < 0 or overlap >= max_chars:
         raise ValueError("Il faut respecter max_chars > overlap >= 0.")
@@ -160,8 +163,10 @@ class RagIndex:
             raise ValueError("La requête RAG doit être du texte.")
         if not query.strip():
             return []
-        if len(query) > 1000:
-            raise ValueError("La requête RAG ne peut pas dépasser 1000 caractères.")
+        if len(query) > MAX_RAG_QUERY_LENGTH:
+            raise ValueError(
+                f"La requête RAG ne peut pas dépasser {MAX_RAG_QUERY_LENGTH} caractères."
+            )
 
         with closing(self._connect_read_only()) as connection:
             rows = connection.execute(

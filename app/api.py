@@ -19,7 +19,7 @@ from slowapi.util import get_remote_address
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.agent import LLM_REQUEST_TIMEOUT, MCP_REQUEST_TIMEOUT, Agent
+from app.agent import LLM_REQUEST_TIMEOUT, MCP_REQUEST_TIMEOUT, Agent, EmptyLLMResponseError
 from app.rag import RagIndex
 from app.settings import (
     AGENT_API_KEY,
@@ -175,6 +175,12 @@ def _is_quota_exhausted(error: RateLimitError) -> bool:
 
 
 def _service_failure(error: Exception) -> HTTPException:
+    if isinstance(error, EmptyLLMResponseError):
+        return HTTPException(
+            status_code=502,
+            detail="Le fournisseur LLM n'a renvoyé aucun texte. Réessaie.",
+            headers={"X-Error-Code": "llm_empty_response"},
+        )
     if isinstance(error, APITimeoutError):
         return HTTPException(
             status_code=504,

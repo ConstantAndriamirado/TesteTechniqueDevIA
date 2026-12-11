@@ -29,6 +29,9 @@ export function renderTrace(trace) {
     } else if (entry.status === "no_match") {
       badge.classList.add("badge-warning");
       badge.textContent = "Aucun résultat";
+    } else if (entry.status === "skipped") {
+      badge.classList.add("badge-warning");
+      badge.textContent = "Non exécutée";
     } else {
       badge.classList.add("badge-error");
       badge.textContent = entry.status || "Erreur";

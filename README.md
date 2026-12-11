@@ -10,27 +10,26 @@ ils ne décrivent pas entreprise fictive.
 Client HTTP
     │ POST /chat (authentification Bearer)
     ▼
-FastAPI ── API de discussion compatible OpenAI ── modèle LLM
-    │
-    ├── outil interne search_internal_docs
-    │      └── embeddings multilingues FastEmbed
-    │          └── SQLite : passages + vecteurs (lecture seule pendant la recherche)
-    │
-    └── client MCP (stdio)
-           └── serveur MCP Python indépendant
+FastAPI
+  └── agent ── modèle LLM
+       ├── recherche RAG locale ── SQLite : passages + vecteurs
+       └── client MCP (stdio)
+            └── serveur MCP Python indépendant
                  ├── calculate : calcul arithmétique restreint
-                 └── search_services : recherche SQLite en lecture seule
+                 └── search_services : catalogue SQLite en lecture seule
 ```
 
-Le modèle choisit les outils à appeler. La réponse HTTP contient `answer` et une trace
-`trace` des outils utilisés. Une question interne passe par le RAG ; un calcul ou une
-recherche de service passe par MCP ; une question mixte peut appeler les deux. L'interface
-utilise `/chat/stream` pour afficher les réponses progressivement ; `/chat` reste disponible
-pour les clients qui préfèrent une réponse JSON complète.
+L'agent recherche d'abord les passages RAG localement et joint les extraits pertinents à la
+question dans le même appel au modèle. Le modèle choisit les outils MCP à appeler. La réponse
+HTTP contient `answer` et une trace `trace` des recherches et outils utilisés. Un calcul ou
+une recherche de service passe par MCP ; une question mixte peut utiliser les extraits RAG et
+MCP. L'interface utilise `/chat/stream` pour recevoir l'avancement, la réponse et la trace
+par SSE ; `/chat` reste disponible pour les clients qui préfèrent une réponse JSON complète.
 Pour réduire l'attente et le nombre de tokens, chaque question est traitée sans historique :
-le modèle a au plus un appel de sélection d'outils puis un appel de réponse, sans relance
-automatique et quatre appels d'outils au maximum. Chaque appel au fournisseur est limité
-à 60 secondes ; les étapes MCP sont également limitées dans le temps.
+une question RAG seule nécessite un appel au modèle ; un appel MCP peut en nécessiter un
+pour choisir l'outil puis un pour formuler la réponse. Il n'y a pas de relance automatique et
+quatre appels d'outils sont autorisés au maximum. Chaque appel au fournisseur est limité à
+60 secondes ; les étapes MCP sont également limitées dans le temps.
 
 Le front-end, séparé du code Python, se trouve dans `frontend/` : `index.html`, les styles
 dans `assets/css/`, et les modules JavaScript dans `assets/js/` et `assets/js/components/`.
@@ -181,8 +180,8 @@ services fictifs et des tarifs de démonstration en MGA.
   clé d'application de 32 caractères minimum est exigée.
 - Limitation à 10 requêtes par minute et par adresse IP, limite du corps HTTP à 16 Kio,
   question limitée à 4 000 caractères, et nombre d'appels d'outils borné.
-- Délai maximal pour les appels MCP et le fournisseur LLM. Les erreurs HTTP sont
-  génériques ; les journaux ne contiennent ni question ni clé.
+- Délai maximal pour les appels MCP et le fournisseur LLM. Les erreurs du fournisseur
+  exposent uniquement un code technique sûr ; les journaux ne contiennent ni question ni clé.
 - Outils MCP limités à des opérations de lecture et à une calculatrice restreinte.
   Les bases de recherche sont ouvertes en lecture seule ; les requêtes SQL utilisent
   des paramètres.

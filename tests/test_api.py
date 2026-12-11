@@ -282,6 +282,17 @@ def test_service_failure_reports_provider_connection_error():
     assert "fournisseur LLM" in failure.detail
 
 
+def test_service_failure_reports_empty_model_response():
+    failure = api_module._service_failure(
+        api_module.EmptyLLMResponseError("Détail interne secret")
+    )
+
+    assert failure.status_code == 502
+    assert failure.headers["X-Error-Code"] == "llm_empty_response"
+    assert "aucun texte" in failure.detail
+    assert "secret" not in failure.detail
+
+
 def test_chat_streams_tokens_and_trace_without_conversation_history(monkeypatch):
     async def exercise():
         async with api_module.app.router.lifespan_context(api_module.app):

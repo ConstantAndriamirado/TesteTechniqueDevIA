@@ -45,9 +45,10 @@
                role="group" aria-labelledby="diagram-title diagram-description">
             <title id="diagram-title">Flux de l'assistant de connaissances</title>
             <desc id="diagram-description">
-              Le navigateur envoie une question à FastAPI. L'agent interroge le modèle,
-              puis appelle le RAG ou un outil MCP. Les réponses et la trace reviennent
-              au navigateur. En dessous, les documents alimentent l'index RAG.
+              Le navigateur envoie une question à FastAPI. L'agent recherche d'abord les
+              passages RAG localement, puis transmet la question et les extraits au modèle.
+              Le modèle peut appeler un outil MCP. La réponse et la trace reviennent au
+              navigateur. En dessous, les documents alimentent l'index RAG.
             </desc>
             <defs>
               <linearGradient id="node-gradient" x1="0" x2="1" y1="0" y2="1">
@@ -76,6 +77,7 @@
               <path class="flow-line return-line" d="M625 158 H570"/>
               <path class="flow-line return-line" d="M335 158 H280"/>
               <path class="flow-line tool-line" d="M690 190 C665 235 520 254 465 300"/>
+              <path class="flow-line return-line" d="M520 300 C560 250 625 230 690 190"/>
               <path class="flow-line tool-line" d="M745 190 V300"/>
               <path class="flow-line tool-line" d="M860 355 H915"/>
               <path class="flow-line index-line" d="M265 565 H330"/>
@@ -109,7 +111,7 @@
               <circle class="node-number" cx="653" cy="104" r="13"/>
               <text class="number-text" x="653" y="108">3</text>
               <text class="node-title" x="646" y="143">Agent IA</text>
-              <text class="node-subtitle" x="646" y="166">Choix des outils · orchestration</text>
+              <text class="node-subtitle" x="646" y="166">RAG local · outils MCP</text>
             </g>
 
             <g class="node" data-node="llm" tabindex="0" role="button"
@@ -212,9 +214,9 @@
       <div class="steps-grid">
         <article class="step-card"><span>01</span><h3>Le navigateur envoie</h3><p>La page envoie uniquement la question courante à <code>POST /chat/stream</code>, avec le jeton Bearer. L'historique visible n'est pas transmis.</p></article>
         <article class="step-card"><span>02</span><h3>L'API contrôle</h3><p>FastAPI vérifie la clé, valide la question et applique la limite de requêtes avant d'appeler l'agent.</p></article>
-        <article class="step-card"><span>03</span><h3>L'agent choisit</h3><p>Le modèle peut demander une recherche documentaire, un calcul ou une recherche de service. L'agent exécute les outils autorisés.</p></article>
-        <article class="step-card"><span>04</span><h3>Les outils consultent</h3><p>Le RAG recherche des passages dans SQLite ; MCP exécute les outils locaux. Le modèle reçoit les résultats utiles.</p></article>
-        <article class="step-card"><span>05</span><h3>La réponse revient</h3><p>Le modèle formule la réponse ; l'API envoie le texte progressivement, puis la trace des outils et les citations.</p></article>
+        <article class="step-card"><span>03</span><h3>L'agent prépare le contexte</h3><p>Le RAG récupère localement les passages pertinents et les joint à la question avant l'appel au modèle.</p></article>
+        <article class="step-card"><span>04</span><h3>MCP exécute si nécessaire</h3><p>Le modèle peut demander un calcul ou une recherche de service ; l'agent exécute alors l'outil MCP autorisé.</p></article>
+        <article class="step-card"><span>05</span><h3>La réponse revient</h3><p>Le modèle formule la réponse ; l'API envoie l'avancement, le texte et la trace des outils et citations par SSE.</p></article>
       </div>
     </section>
 
