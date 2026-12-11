@@ -99,6 +99,16 @@ class RagIndex:
             self._model = self._load_model(self.embedding_model)
         return self._model
 
+    def stats(self) -> dict[str, int | bool]:
+        if not self.database_path.is_file():
+            return {"available": False, "chunks": 0, "sources": 0}
+
+        with closing(self._connect_read_only()) as connection:
+            chunks, sources = connection.execute(
+                "SELECT COUNT(*), COUNT(DISTINCT source) FROM chunks"
+            ).fetchone()
+        return {"available": True, "chunks": chunks, "sources": sources}
+
     def ingest(self, corpus_path: Path) -> int:
         files = sorted(
             path

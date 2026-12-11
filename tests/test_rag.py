@@ -46,3 +46,28 @@ def test_rag_search_connection_is_read_only(tmp_path):
     with closing(index._connect_read_only()) as connection:
         with pytest.raises(sqlite3.OperationalError):
             connection.execute("DELETE FROM chunks")
+
+
+def test_rag_stats_report_missing_index(tmp_path):
+    index = RagIndex(tmp_path / "missing.sqlite3", "unused-model")
+
+    assert index.stats() == {"available": False, "chunks": 0, "sources": 0}
+
+
+def test_rag_stats_count_passages_and_distinct_sources(tmp_path):
+    index = RagIndex(tmp_path / "index.sqlite3", "unused-model")
+    with closing(index._connect()) as connection:
+        with connection:
+            connection.executemany(
+                """
+                INSERT INTO chunks (source, chunk_id, text, embedding)
+                VALUES (?, ?, ?, ?)
+                """,
+                [
+                    ("guide.md", 0, "Passage un", "[]"),
+                    ("guide.md", 1, "Passage deux", "[]"),
+                    ("faq.md", 0, "Passage trois", "[]"),
+                ],
+            )
+
+    assert index.stats() == {"available": True, "chunks": 3, "sources": 2}

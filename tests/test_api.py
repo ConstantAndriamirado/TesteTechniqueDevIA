@@ -1,25 +1,134 @@
 import asyncio
+import json
+from contextlib import closing
 
-from httpx import ASGITransport, AsyncClient
+import pytest
+from httpx import ASGITransport, AsyncClient, Request, Response
+from openai import RateLimitError
 
 from app import api as api_module
 from app.api import RequestBodyLimitMiddleware
+from app.rag import RagIndex
 
 
 class FakeAgent:
-    async def answer(self, question):
+    def __init__(self):
+        self.questions = []
+
+    async def answer(self, question, *, on_token=None):
+        self.questions.append(question)
+        if on_token is not None:
+            await on_token("Réponse ")
+            await on_token("progressive.")
         return {"answer": f"Réponse à : {question}", "trace": []}
 
 
 class FailingAgent:
-    async def answer(self, question):
+    async def answer(self, question, *, on_token=None):
         raise RuntimeError("Détail interne secret")
+
+
+class TimedOutAgent:
+    async def answer(self, question, *, on_token=None):
+        raise TimeoutError("Détail interne secret")
+
+
+class GroupedFailingAgent:
+    def __init__(self, error):
+        self.error = error
+
+    async def answer(self, question, *, on_token=None):
+        raise ExceptionGroup(
+            "Échec groupé",
+            [ExceptionGroup("Échec du sous-processus", [self.error])],
+        )
+
+
+def test_dashboard_serves_page_and_reports_safe_technical_status(monkeypatch, tmp_path):
+    database_path = tmp_path / "rag.sqlite3"
+    index = RagIndex(database_path, "modele-test")
+    with closing(index._connect()) as connection:
+        with connection:
+            connection.executemany(
+                """
+                INSERT INTO chunks (source, chunk_id, text, embedding)
+                VALUES (?, ?, ?, ?)
+                """,
+                [
+                    ("guide.md", 0, "Passage un", "[]"),
+                    ("guide.md", 1, "Passage deux", "[]"),
+                ],
+            )
+
+    monkeypatch.setattr(api_module, "AGENT_API_KEY", "a" * 32)
+    monkeypatch.setattr(api_module, "OPENAI_API_KEY", "fournisseur-secret")
+    monkeypatch.setattr(api_module, "OPENAI_MODEL", "modele-test")
+    monkeypatch.setattr(api_module, "RAG_DB_PATH", database_path)
+    monkeypatch.setattr(api_module, "RAG_EMBEDDING_MODEL", "embeddings-test")
+
+    async def exercise():
+        async with api_module.app.router.lifespan_context(api_module.app):
+            async with AsyncClient(
+                transport=ASGITransport(app=api_module.app),
+                base_url="http://test",
+            ) as client:
+                page = await client.get("/")
+                status = await client.get("/dashboard/status")
+                stylesheet = await client.get("/assets/css/dashboard.css")
+                script = await client.get("/assets/js/main.js")
+        return page, status, stylesheet, script
+
+    page, status, stylesheet, script = asyncio.run(exercise())
+
+    assert page.status_code == 200
+    assert "Assistant de connaissances" in page.text
+    assert "Sources et citations" in page.text
+    assert "/assets/css/dashboard.css" in page.text
+    assert "/assets/js/main.js" in page.text
+    assert 'href="/docs/flux"' in page.text
+    assert stylesheet.status_code == 200
+    assert script.status_code == 200
+    assert status.status_code == 200
+    assert "fournisseur-secret" not in status.text
+    assert status.json()["auth"]["configured"] is True
+    assert status.json()["llm"] == {
+        "configured": True,
+        "model": "modele-test",
+        "quota_checked": False,
+    }
+    assert status.json()["rag"]["chunks"] == 2
+    assert status.json()["rag"]["sources"] == 1
+    assert [tool["name"] for tool in status.json()["mcp"]["tools"]] == [
+        "calculate",
+        "search_services",
+    ]
+
+
+def test_flow_documentation_serves_interactive_diagram_and_assets():
+    async def exercise():
+        async with AsyncClient(
+            transport=ASGITransport(app=api_module.app),
+            base_url="http://test",
+        ) as client:
+            page = await client.get("/docs/flux")
+            stylesheet = await client.get("/assets/css/flow.css")
+            script = await client.get("/assets/js/flow.js")
+        return page, stylesheet, script
+
+    page, stylesheet, script = asyncio.run(exercise())
+
+    assert page.status_code == 200
+    assert 'id="system-diagram"' in page.text
+    assert 'data-node="rag"' in page.text
+    assert stylesheet.status_code == 200
+    assert script.status_code == 200
 
 
 def test_chat_requires_a_strong_bearer_key_and_valid_question(monkeypatch):
     async def exercise():
         async with api_module.app.router.lifespan_context(api_module.app):
-            api_module.app.state.agent = FakeAgent()
+            agent = FakeAgent()
+            api_module.app.state.agent = agent
             async with AsyncClient(
                 transport=ASGITransport(app=api_module.app),
                 base_url="http://test",
@@ -38,12 +147,30 @@ def test_chat_requires_a_strong_bearer_key_and_valid_question(monkeypatch):
                     headers={"Authorization": f"Bearer {'a' * 32}"},
                     json={"question": " Bonjour "},
                 )
+                short_question = await client.post(
+                    "/chat",
+                    headers={"Authorization": f"Bearer {'a' * 32}"},
+                    json={"question": "Ok,"},
+                )
+                history_rejected = await client.post(
+                    "/chat",
+                    headers={"Authorization": f"Bearer {'a' * 32}"},
+                    json={
+                        "question": "Bonjour",
+                        "history": [{"role": "user", "content": "Ancien message"}],
+                    },
+                )
 
         assert unconfigured.status_code == 503
         assert unauthorized.status_code == 401
         assert invalid_question.status_code == 422
         assert authorized.status_code == 200
+        assert short_question.status_code == 200
+        assert history_rejected.status_code == 422
+        assert history_rejected.json()["errors"][0]["field"] == "body.history"
+        assert "Ancien message" not in history_rejected.text
         assert authorized.json()["answer"] == "Réponse à : Bonjour"
+        assert agent.questions == ["Bonjour", "Ok,"]
 
     monkeypatch.setattr(api_module, "AGENT_API_KEY", "short")
     asyncio.run(exercise())
@@ -70,6 +197,114 @@ def test_chat_does_not_expose_internal_errors(monkeypatch):
 
     assert response.status_code == 502
     assert "secret" not in response.text
+
+
+def test_chat_reports_upstream_timeout_without_exposing_details(monkeypatch):
+    async def exercise():
+        async with api_module.app.router.lifespan_context(api_module.app):
+            api_module.app.state.agent = TimedOutAgent()
+            async with AsyncClient(
+                transport=ASGITransport(app=api_module.app),
+                base_url="http://test",
+            ) as client:
+                return await client.post(
+                    "/chat",
+                    headers={"Authorization": f"Bearer {'f' * 32}"},
+                    json={"question": "Bonjour"},
+                )
+
+    monkeypatch.setattr(api_module, "AGENT_API_KEY", "f" * 32)
+    monkeypatch.setattr(api_module, "OPENAI_API_KEY", "test-key")
+    response = asyncio.run(exercise())
+
+    assert response.status_code == 504
+    assert response.headers["x-error-code"] == "upstream_timeout"
+    assert "secret" not in response.text
+
+
+def test_chat_streams_tokens_and_trace_without_conversation_history(monkeypatch):
+    async def exercise():
+        async with api_module.app.router.lifespan_context(api_module.app):
+            agent = FakeAgent()
+            api_module.app.state.agent = agent
+            async with AsyncClient(
+                transport=ASGITransport(app=api_module.app),
+                base_url="http://test",
+            ) as client:
+                response = await client.post(
+                    "/chat/stream",
+                    headers={"Authorization": f"Bearer {'e' * 32}"},
+                    json={"question": "Bonjour"},
+                )
+        return response, agent
+
+    monkeypatch.setattr(api_module, "AGENT_API_KEY", "e" * 32)
+    monkeypatch.setattr(api_module, "OPENAI_API_KEY", "test-key")
+    response, agent = asyncio.run(exercise())
+    events = [
+        json.loads(line.removeprefix("data: "))
+        for line in response.text.splitlines()
+        if line.startswith("data: ")
+    ]
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert agent.questions == ["Bonjour"]
+    assert [event["type"] for event in events] == [
+        "progress",
+        "delta",
+        "delta",
+        "done",
+    ]
+    assert "".join(
+        event["text"] for event in events if event["type"] == "delta"
+    ) == "Réponse progressive."
+    assert events[-1]["answer"] == "Réponse à : Bonjour"
+
+
+@pytest.mark.parametrize(
+    "error_body",
+    [
+        {
+            "error": {
+                "code": "credit_balance_exhausted",
+                "type": "insufficient_quota",
+            }
+        },
+        {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED"}},
+    ],
+)
+def test_chat_maps_grouped_quota_error_to_clear_service_response(monkeypatch, error_body):
+    quota_error = RateLimitError(
+        "provider raw secret",
+        response=Response(
+            429,
+            request=Request("POST", "https://api.openai.com/v1/chat/completions"),
+        ),
+        body=error_body,
+    )
+
+    async def exercise():
+        async with api_module.app.router.lifespan_context(api_module.app):
+            api_module.app.state.agent = GroupedFailingAgent(quota_error)
+            async with AsyncClient(
+                transport=ASGITransport(app=api_module.app),
+                base_url="http://test",
+            ) as client:
+                return await client.post(
+                    "/chat",
+                    headers={"Authorization": f"Bearer {'d' * 32}"},
+                    json={"question": "Bonjour"},
+                )
+
+    monkeypatch.setattr(api_module, "AGENT_API_KEY", "d" * 32)
+    monkeypatch.setattr(api_module, "OPENAI_API_KEY", "test-key")
+    response = asyncio.run(exercise())
+
+    assert response.status_code == 503
+    assert response.headers["x-error-code"] == "llm_quota_exhausted"
+    assert "crédits" in response.json()["detail"]
+    assert "provider raw secret" not in response.text
 
 
 def test_chat_rejects_oversized_bodies_and_rate_limits(monkeypatch):

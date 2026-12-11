@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import sys
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from mcp import ClientSession, StdioServerParameters
@@ -18,8 +19,8 @@ from app.settings import (
     PROJECT_ROOT,
 )
 
-MAX_TOOL_ROUNDS = 4
-MAX_TOOL_CALLS = 8
+MAX_TOOL_ROUNDS = 2
+MAX_TOOL_CALLS = 4
 SYSTEM_PROMPT = """Tu es l'assistant d'une entreprise informatique fictive utilisée pour une démonstration.
 Réponds en français, clairement et sans inventer de faits.
 Pour toute question sur les politiques, procédures ou connaissances internes, appelle
@@ -49,14 +50,19 @@ class Agent:
     def __init__(self, rag_index: RagIndex) -> None:
         self.rag_index = rag_index
 
-    async def answer(self, question: str) -> dict[str, Any]:
+    async def answer(
+        self,
+        question: str,
+        *,
+        on_token: Callable[[str], Awaitable[None]] | None = None,
+    ) -> dict[str, Any]:
         if not OPENAI_API_KEY:
             raise RuntimeError("La clé du fournisseur LLM n'est pas configurée.")
         client = AsyncOpenAI(
             api_key=OPENAI_API_KEY,
             base_url=OPENAI_BASE_URL,
-            timeout=45.0,
-            max_retries=1,
+            timeout=20.0,
+            max_retries=0,
         )
         server = StdioServerParameters(
             command=sys.executable,
@@ -64,7 +70,7 @@ class Agent:
             cwd=str(PROJECT_ROOT),
             env=_mcp_environment(),
         )
-        trace: list[dict[str, str]] = []
+        trace: list[dict[str, Any]] = []
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": question},
@@ -73,8 +79,8 @@ class Agent:
         try:
             async with stdio_client(server) as (read_stream, write_stream):
                 async with ClientSession(read_stream, write_stream) as session:
-                    await asyncio.wait_for(session.initialize(), timeout=15)
-                    mcp_tools = await asyncio.wait_for(session.list_tools(), timeout=15)
+                    await asyncio.wait_for(session.initialize(), timeout=8)
+                    mcp_tools = await asyncio.wait_for(session.list_tools(), timeout=8)
                     allowed_mcp_tools = {tool.name for tool in mcp_tools.tools}
                     tool_definitions = [
                         {
@@ -111,18 +117,43 @@ class Agent:
                     )
 
                     tool_calls_made = 0
-                    for _ in range(MAX_TOOL_ROUNDS):
+                    for round_number in range(MAX_TOOL_ROUNDS):
+                        if round_number == MAX_TOOL_ROUNDS - 1 and on_token is not None:
+                            stream = await client.chat.completions.create(
+                                model=OPENAI_MODEL,
+                                messages=messages,
+                                tools=tool_definitions,
+                                tool_choice="none",
+                                max_tokens=1200,
+                                stream=True,
+                            )
+                            answer_parts: list[str] = []
+                            async for chunk in stream:
+                                content = chunk.choices[0].delta.content
+                                if content:
+                                    answer_parts.append(content)
+                                    await on_token(content)
+                            return {"answer": "".join(answer_parts), "trace": trace}
+
                         completion = await client.chat.completions.create(
                             model=OPENAI_MODEL,
                             messages=messages,
                             tools=tool_definitions,
-                            tool_choice="auto",
+                            tool_choice=(
+                                "auto"
+                                if round_number == 0
+                                else "none"
+                            ),
                             max_tokens=1200,
                         )
                         message = completion.choices[0].message
                         messages.append(message.model_dump(exclude_none=True))
                         if not message.tool_calls:
+                            if on_token is not None and message.content:
+                                await on_token(message.content)
                             return {"answer": message.content or "", "trace": trace}
+                        if round_number == MAX_TOOL_ROUNDS - 1:
+                            raise RuntimeError("Le modèle a demandé un outil après la limite autorisée.")
 
                         for tool_call in message.tool_calls:
                             name = tool_call.function.name
@@ -145,10 +176,28 @@ class Agent:
                                         top_k,
                                     )
                                     result: Any = format_search_results(results)
+                                    sources = [
+                                        {
+                                            "file": search_result.source,
+                                            "citation": (
+                                                f"{search_result.source}"
+                                                f"#chunk-{search_result.chunk_id}"
+                                            ),
+                                            "score": round(search_result.score, 4),
+                                        }
+                                        for search_result in results
+                                    ]
                                     trace.append(
                                         {
                                             "tool": name,
                                             "status": "ok" if results else "no_match",
+                                            "files": sorted(
+                                                {
+                                                    self.rag_index.database_path.name,
+                                                    *(source["file"] for source in sources),
+                                                }
+                                            ),
+                                            "sources": sources,
                                         }
                                     )
                                 elif (
@@ -158,7 +207,7 @@ class Agent:
                                     mcp_name = name.removeprefix("mcp_")
                                     mcp_result = await asyncio.wait_for(
                                         session.call_tool(mcp_name, arguments=arguments),
-                                        timeout=15,
+                                        timeout=8,
                                     )
                                     result = _serialize_mcp_result(mcp_result)
                                     has_error = (
@@ -167,7 +216,16 @@ class Agent:
                                     status = (
                                         "error" if mcp_result.isError or has_error else "ok"
                                     )
-                                    trace.append({"tool": name, "status": status})
+                                    files = ["app/mcp_server.py"]
+                                    if mcp_name == "search_services":
+                                        files.append(MCP_DB_PATH.name)
+                                    trace.append(
+                                        {
+                                            "tool": name,
+                                            "status": status,
+                                            "files": files,
+                                        }
+                                    )
                                 else:
                                     result = {"error": f"Outil inconnu : {name}"}
                                     trace.append({"tool": name, "status": "error"})

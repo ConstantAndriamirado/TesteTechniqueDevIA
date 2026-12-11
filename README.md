@@ -24,7 +24,16 @@ FastAPI ── API de discussion compatible OpenAI ── modèle LLM
 
 Le modèle choisit les outils à appeler. La réponse HTTP contient `answer` et une trace
 `trace` des outils utilisés. Une question interne passe par le RAG ; un calcul ou une
-recherche de service passe par MCP ; une question mixte peut appeler les deux.
+recherche de service passe par MCP ; une question mixte peut appeler les deux. L'interface
+utilise `/chat/stream` pour afficher les réponses progressivement ; `/chat` reste disponible
+pour les clients qui préfèrent une réponse JSON complète.
+Pour réduire l'attente et le nombre de tokens, chaque question est traitée sans historique :
+le modèle a au plus un appel de sélection d'outils puis un appel de réponse, sans relance
+automatique et quatre appels d'outils au maximum. Chaque appel au fournisseur est limité
+à 20 secondes ; les étapes MCP sont également limitées dans le temps.
+
+Le front-end, séparé du code Python, se trouve dans `frontend/` : `index.html`, les styles
+dans `assets/css/`, et les modules JavaScript dans `assets/js/` et `assets/js/components/`.
 
 ## Prérequis
 
@@ -38,19 +47,22 @@ recherche de service passe par MCP ; une question mixte peut appeler les deux.
 
 Deux clés distinctes sont nécessaires :
 
-1. **Clé du fournisseur LLM** : pour OpenAI, crée un compte sur
-   [platform.openai.com](https://platform.openai.com/), crée un projet, configure la
-   facturation ou les limites, puis génère une clé sur
-   [platform.openai.com/api-keys](https://platform.openai.com/api-keys). La clé n'est
-   affichée qu'à la création. Si tu utilises un autre fournisseur compatible OpenAI,
-   récupère sa clé, son URL de base et le nom exact d'un modèle qui prend en charge les
-   appels d'outils.
+1. **Clé du fournisseur LLM** : la configuration proposée utilise Gemini. Crée une clé
+   dans [Google AI Studio](https://aistudio.google.com/apikey). Le projet utilise le
+   [point de terminaison compatible avec les bibliothèques OpenAI](https://ai.google.dev/gemini-api/docs/openai),
+   qui prend en charge les appels d'outils. La clé va dans `OPENAI_API_KEY` malgré le
+   nom de cette variable. Pour un autre fournisseur compatible, remplace l'URL de base
+   et le nom du modèle.
 2. **Clé d'accès à cette application** : génère un secret local distinct, par exemple
    avec `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Il doit faire au
    moins 32 caractères et sera envoyé comme jeton Bearer aux requêtes `/chat`.
 
 Ne colle aucune de ces clés dans le dépôt, un ticket ou une conversation. Le fichier
-`.env` est ignoré par Git et reste local.
+`.env` est ignoré par Git et reste local. L'offre gratuite Gemini dépend du modèle et
+des limites du compte ; consulte les
+[tarifs et quotas actuels](https://ai.google.dev/gemini-api/docs/pricing). Sur l'offre
+gratuite, Google peut utiliser le contenu envoyé pour améliorer ses produits : n'envoie
+pas de données confidentielles.
 
 ## Installation sous Windows / PowerShell
 
@@ -66,10 +78,17 @@ notepad .env
 
 Dans `.env`, renseigne :
 
-- `OPENAI_API_KEY` : la clé secrète du fournisseur LLM.
-- `OPENAI_BASE_URL` : laisse vide pour OpenAI, sinon mets l'URL de base du fournisseur.
-- `OPENAI_MODEL` : le nom exact d'un modèle avec prise en charge des appels d'outils.
+- `OPENAI_API_KEY` : remplace le texte d'exemple par ta clé Gemini.
+- `OPENAI_BASE_URL` : `https://generativelanguage.googleapis.com/v1beta/openai/` pour
+  l'API compatible de Gemini.
+- `OPENAI_MODEL` : `gemini-flash-latest`, ou le nom exact d'un modèle disponible pour
+  ta clé et prenant en charge les appels d'outils.
 - `AGENT_API_KEY` : le jeton généré pour protéger l'API locale.
+
+Le nom `gemini-flash-latest` ne contient pas `:generateContent` : le client utilise
+`/chat/completions` sur l'URL compatible indiquée ci-dessus, pas l'API REST native
+`generateContent`. L'exemple `curl` natif de Google utilise une autre route et un autre
+format de requête.
 
 Les autres paramètres du modèle, du seuil RAG et des bases SQLite ont des valeurs par
 défaut dans `.env.example`. Ne partage jamais le contenu de `.env`.
@@ -78,8 +97,12 @@ défaut dans `.env.example`. Ne partage jamais le contenu de `.env`.
 
 ```powershell
 python -m app.ingest
-uvicorn app.api:app --reload --env-file .env
+python -m uvicorn app.api:app --reload --reload-dir app --env-file .env
 ```
+
+Le rechargement automatique surveille uniquement le code Python dans `app/`. Les fichiers
+statiques du front-end sont servis directement ; leur modification ne déclenche pas de
+redémarrages inutiles.
 
 L'indexation crée `data/rag.sqlite3` et produit 7 passages à partir du corpus fourni.
 Le téléchargement du modèle peut prendre quelques minutes la première fois. Uvicorn
@@ -92,6 +115,20 @@ Pour ouvrir la documentation interactive, va sur
 ```text
 Authorization: Bearer <valeur de AGENT_API_KEY>
 ```
+
+Le diagramme interactif du système et du flux de requête est disponible sur
+[http://127.0.0.1:8000/docs/flux](http://127.0.0.1:8000/docs/flux). Clique sur une case
+pour afficher les fichiers qui la composent et leurs chemins dans le dépôt.
+
+Le tableau de bord est disponible sur [http://127.0.0.1:8000/](http://127.0.0.1:8000/).
+Il propose une interface de discussion et un panneau technique avec l'état de l'API,
+la taille de l'index RAG, le modèle configuré, les outils appelés, les fichiers utilisés,
+les sources, les citations et les scores de pertinence. Les messages restent visibles
+dans la conversation de la page, mais seule la nouvelle question est envoyée au modèle ;
+aucun historique n'est conservé côté serveur. Le jeton d'accès n'est pas enregistré par
+la page : sa valeur est définie par `AGENT_API_KEY` dans `.env`, et doit être saisie dans
+la page à chaque rechargement. Le quota du fournisseur LLM n'est vérifié qu'au moment
+d'envoyer une question.
 
 Exemple PowerShell :
 

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Assistant de connaissances</title>
+  <link rel="stylesheet" href="/assets/css/dashboard.css">
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Assistant de connaissances</h1>
+      <p>Discutez avec les documents et observez les outils utilisés.</p>
+      <a class="architecture-link" href="/docs/flux">Voir l'architecture du système →</a>
+    </div>
+    <span id="connection-state" class="connection">Connexion…</span>
+  </header>
+
+  <main>
+    <section class="chat-panel" aria-label="Conversation avec l'assistant">
+      <div class="chat-heading">
+        <div>
+          <h2>Conversation</h2>
+          <p>Les anciens messages restent visibles, mais ne sont pas envoyés au modèle.</p>
+        </div>
+        <button id="new-conversation" class="button button-secondary" type="button">Nouvelle conversation</button>
+      </div>
+
+      <details class="token-settings">
+        <summary>Configurer le jeton local défini dans .env</summary>
+        <div class="token-entry">
+          <input id="agent-token" type="password" autocomplete="off" placeholder="Valeur de AGENT_API_KEY">
+          <button id="save-token" class="button button-secondary" type="button">Utiliser ce jeton</button>
+        </div>
+        <p class="hint">Le jeton est utilisé en mémoire pendant cette session de page, puis oublié au rechargement.</p>
+      </details>
+
+      <div id="messages" class="messages" role="log" aria-live="polite" aria-relevant="additions text"></div>
+
+      <form id="chat-form" class="composer">
+        <div class="composer-row">
+          <textarea id="question" maxlength="4000" rows="2" placeholder="Écrivez votre question…" aria-label="Votre question" required></textarea>
+          <button id="send-button" class="button button-primary" type="submit">Envoyer</button>
+        </div>
+        <p class="hint">Entrée pour envoyer · Maj + Entrée pour aller à la ligne · Seule la question courante est envoyée au modèle.</p>
+      </form>
+    </section>
+
+    <aside aria-label="Détails techniques">
+      <section class="panel">
+        <h2>État du système</h2>
+        <div class="metrics">
+          <div class="metric"><span class="metric-label">API</span><span id="api-state" class="metric-value">Vérification…</span></div>
+          <div class="metric"><span class="metric-label">Index documentaire</span><span id="rag-state" class="metric-value">Vérification…</span></div>
+          <div class="metric"><span class="metric-label">Modèle</span><span id="model-state" class="metric-value">—</span></div>
+          <div class="metric"><span class="metric-label">Fournisseur LLM</span><span id="llm-state" class="metric-value">Vérification…</span></div>
+        </div>
+        <p class="panel-note">Le statut est lu depuis la configuration du serveur. Aucun secret n'est affiché ici.</p>
+      </section>
+
+      <section class="panel">
+        <h2>Dernière réponse</h2>
+        <div class="metrics">
+          <div class="metric"><span class="metric-label">Résultat HTTP</span><span id="http-state" class="metric-value">En attente</span></div>
+          <div class="metric"><span class="metric-label">Durée</span><span id="duration-state" class="metric-value">—</span></div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Outils appelés</h2>
+        <ul id="tools-detail" class="detail-list"><li class="empty-detail">Aucun appel pour le moment.</li></ul>
+      </section>
+
+      <section class="panel">
+        <h2>Fichiers utilisés</h2>
+        <ul id="files-detail" class="detail-list"><li class="empty-detail">Les fichiers apparaîtront après une réponse.</li></ul>
+      </section>
+
+      <section class="panel">
+        <h2>Sources et citations</h2>
+        <ul id="sources-detail" class="detail-list"><li class="empty-detail">Aucune source pour le moment.</li></ul>
+      </section>
+
+      <section class="panel">
+        <h2>À propos de la trace</h2>
+        <p class="panel-note">La trace décrit les appels d'outils réellement effectués. Les scores indiquent la pertinence estimée des passages trouvés, pas une probabilité de vérité.</p>
+      </section>
+    </aside>
+  </main>
+  <script type="module" src="/assets/js/main.js"></script>
+</body>
+</html>
