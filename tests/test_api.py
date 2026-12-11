@@ -4,7 +4,7 @@ from contextlib import closing
 
 import pytest
 from httpx import ASGITransport, AsyncClient, Request, Response
-from openai import APITimeoutError, RateLimitError
+from openai import APIConnectionError, APIStatusError, APITimeoutError, RateLimitError
 
 from app import api as api_module
 from app.api import RequestBodyLimitMiddleware
@@ -250,6 +250,36 @@ def test_chat_reports_provider_timeout_without_exposing_details(monkeypatch):
     assert response.headers["x-error-code"] == "llm_timeout"
     assert "60 secondes" in response.json()["detail"]
     assert "secret" not in response.text
+
+
+def test_service_failure_reports_provider_http_status_without_exposing_body():
+    error = APIStatusError(
+        "provider raw secret",
+        response=Response(
+            503,
+            request=Request("POST", "https://provider.test/chat/completions"),
+        ),
+        body={"error": {"message": "provider raw secret"}},
+    )
+
+    failure = api_module._service_failure(error)
+
+    assert failure.status_code == 502
+    assert failure.headers["X-Error-Code"] == "llm_http_503"
+    assert "HTTP 503" in failure.detail
+    assert "secret" not in failure.detail
+
+
+def test_service_failure_reports_provider_connection_error():
+    error = APIConnectionError(
+        request=Request("POST", "https://provider.test/chat/completions"),
+    )
+
+    failure = api_module._service_failure(error)
+
+    assert failure.status_code == 502
+    assert failure.headers["X-Error-Code"] == "llm_connection_failed"
+    assert "fournisseur LLM" in failure.detail
 
 
 def test_chat_streams_tokens_and_trace_without_conversation_history(monkeypatch):

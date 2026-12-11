@@ -11,7 +11,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from mcp.shared.exceptions import McpError
-from openai import APITimeoutError, OpenAIError, RateLimitError
+from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAIError, RateLimitError
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
@@ -193,6 +193,12 @@ def _service_failure(error: Exception) -> HTTPException:
             ),
             headers={"X-Error-Code": "mcp_timeout"},
         )
+    if isinstance(error, APIConnectionError):
+        return HTTPException(
+            status_code=502,
+            detail="Impossible de joindre le fournisseur LLM.",
+            headers={"X-Error-Code": "llm_connection_failed"},
+        )
     if isinstance(error, RateLimitError):
         if _is_quota_exhausted(error):
             return HTTPException(
@@ -210,6 +216,12 @@ def _service_failure(error: Exception) -> HTTPException:
                 "Réessayez plus tard."
             ),
             headers={"X-Error-Code": "llm_rate_limited"},
+        )
+    if isinstance(error, APIStatusError):
+        return HTTPException(
+            status_code=502,
+            detail=f"Le fournisseur LLM a répondu avec le statut HTTP {error.status_code}.",
+            headers={"X-Error-Code": f"llm_http_{error.status_code}"},
         )
     return HTTPException(
         status_code=502,
