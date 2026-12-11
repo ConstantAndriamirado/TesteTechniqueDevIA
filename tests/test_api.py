@@ -4,7 +4,7 @@ from contextlib import closing
 
 import pytest
 from httpx import ASGITransport, AsyncClient, Request, Response
-from openai import RateLimitError
+from openai import APITimeoutError, RateLimitError
 
 from app import api as api_module
 from app.api import RequestBodyLimitMiddleware
@@ -31,6 +31,11 @@ class FailingAgent:
 class TimedOutAgent:
     async def answer(self, question, *, on_token=None):
         raise TimeoutError("Détail interne secret")
+
+
+class ProviderTimedOutAgent:
+    async def answer(self, question, *, on_token=None):
+        raise APITimeoutError(request=Request("POST", "https://provider.test"))
 
 
 class GroupedFailingAgent:
@@ -199,7 +204,7 @@ def test_chat_does_not_expose_internal_errors(monkeypatch):
     assert "secret" not in response.text
 
 
-def test_chat_reports_upstream_timeout_without_exposing_details(monkeypatch):
+def test_chat_reports_mcp_timeout_without_exposing_details(monkeypatch):
     async def exercise():
         async with api_module.app.router.lifespan_context(api_module.app):
             api_module.app.state.agent = TimedOutAgent()
@@ -218,7 +223,32 @@ def test_chat_reports_upstream_timeout_without_exposing_details(monkeypatch):
     response = asyncio.run(exercise())
 
     assert response.status_code == 504
-    assert response.headers["x-error-code"] == "upstream_timeout"
+    assert response.headers["x-error-code"] == "mcp_timeout"
+    assert "MCP" in response.json()["detail"]
+    assert "secret" not in response.text
+
+
+def test_chat_reports_provider_timeout_without_exposing_details(monkeypatch):
+    async def exercise():
+        async with api_module.app.router.lifespan_context(api_module.app):
+            api_module.app.state.agent = ProviderTimedOutAgent()
+            async with AsyncClient(
+                transport=ASGITransport(app=api_module.app),
+                base_url="http://test",
+            ) as client:
+                return await client.post(
+                    "/chat",
+                    headers={"Authorization": f"Bearer {'g' * 32}"},
+                    json={"question": "Bonjour"},
+                )
+
+    monkeypatch.setattr(api_module, "AGENT_API_KEY", "g" * 32)
+    monkeypatch.setattr(api_module, "OPENAI_API_KEY", "test-key")
+    response = asyncio.run(exercise())
+
+    assert response.status_code == 504
+    assert response.headers["x-error-code"] == "llm_timeout"
+    assert "60 secondes" in response.json()["detail"]
     assert "secret" not in response.text
 
 

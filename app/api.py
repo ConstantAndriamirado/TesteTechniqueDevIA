@@ -19,7 +19,7 @@ from slowapi.util import get_remote_address
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.agent import Agent
+from app.agent import LLM_REQUEST_TIMEOUT, MCP_REQUEST_TIMEOUT, Agent
 from app.rag import RagIndex
 from app.settings import (
     AGENT_API_KEY,
@@ -175,11 +175,23 @@ def _is_quota_exhausted(error: RateLimitError) -> bool:
 
 
 def _service_failure(error: Exception) -> HTTPException:
-    if isinstance(error, (APITimeoutError, TimeoutError)):
+    if isinstance(error, APITimeoutError):
         return HTTPException(
             status_code=504,
-            detail="Le modèle ou un outil a dépassé le délai de réponse autorisé.",
-            headers={"X-Error-Code": "upstream_timeout"},
+            detail=(
+                "Le fournisseur du modèle n'a pas répondu en "
+                f"{int(LLM_REQUEST_TIMEOUT)} secondes."
+            ),
+            headers={"X-Error-Code": "llm_timeout"},
+        )
+    if isinstance(error, TimeoutError):
+        return HTTPException(
+            status_code=504,
+            detail=(
+                "Le client MCP n'a pas répondu en "
+                f"{int(MCP_REQUEST_TIMEOUT)} secondes."
+            ),
+            headers={"X-Error-Code": "mcp_timeout"},
         )
     if isinstance(error, RateLimitError):
         if _is_quota_exhausted(error):
