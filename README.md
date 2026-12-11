@@ -144,18 +144,16 @@ Invoke-RestMethod -Method Post `
 `GET /health` vérifie que l'API répond et ne requiert pas de clé. `POST /chat` exige un
 jeton Bearer valide et une clé de fournisseur LLM configurée.
 
-## Serveur MCP indépendant
+## Serveur MCP
 
-Depuis la racine du projet, lance :
+L'application démarre automatiquement `app.mcp_server` comme sous-processus MCP lorsqu'une
+conversation en a besoin. Ce serveur utilise **stdio** : il attend des messages JSON-RPC
+envoyés par un client MCP et ne fournit pas de route HTTP. Ne lance pas seul `python -m app.mcp_server`
+dans un terminal interactif ; sans client MCP, les lignes vides ou la fin d'entrée provoquent
+des erreurs de parsing JSON-RPC.
 
-```powershell
-python -m app.mcp_server
-```
-
-Le serveur initialise son catalogue SQLite au démarrage puis attend les messages MCP
-sur **stdio**. Il ne fournit pas de route HTTP. Les deux outils exposés sont `calculate`
-et `search_services`. Le catalogue comprend trois services fictifs et des tarifs de
-démonstration en MGA.
+Les deux outils exposés sont `calculate` et `search_services`. Le catalogue comprend trois
+services fictifs et des tarifs de démonstration en MGA.
 
 ## Choix techniques
 
