@@ -273,6 +273,11 @@ async def dashboard() -> FileResponse:
     return FileResponse(DASHBOARD_PATH, media_type="text/html")
 
 
+@app.get("/docs/flux", include_in_schema=False)
+async def flow_documentation() -> FileResponse:
+    return FileResponse(FRONTEND_PATH / "flow.html", media_type="text/html")
+
+
 @app.get("/dashboard/status", summary="Consulter l'état technique du projet")
 async def dashboard_status() -> dict[str, Any]:
     rag_stats = RagIndex(

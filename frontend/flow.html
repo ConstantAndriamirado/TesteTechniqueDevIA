@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10172b">
+  <title>Flux du système · Assistant MadaTech</title>
+  <link rel="stylesheet" href="/assets/css/flow.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Retour à l'assistant MadaTech">
+      <span class="brand-mark" aria-hidden="true">M</span>
+      <span>MadaTech <span class="brand-light">· Architecture</span></span>
+    </a>
+    <nav aria-label="Navigation principale">
+      <a href="/">Assistant</a>
+      <a href="/docs">API</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="intro">
+      <p class="eyebrow"><span class="live-dot"></span> DOCUMENTATION INTERACTIVE</p>
+      <h1>Comment circule une question ?</h1>
+      <p class="intro-copy">
+        Suis le trajet du message, des documents et des outils. Clique sur une case
+        pour voir les fichiers du projet qui composent ce bloc et leur emplacement.
+      </p>
+      <div class="flow-label"><span class="flow-pulse"></span> Flux de requête et indexation RAG</div>
+    </section>
+
+    <section class="architecture-layout" aria-label="Diagramme d'architecture">
+      <div class="diagram-card">
+        <div class="diagram-heading">
+          <div>
+            <p class="section-kicker">VUE D'ENSEMBLE</p>
+            <h2>Du navigateur aux données</h2>
+          </div>
+          <p class="diagram-hint"><span class="click-indicator">↖</span> Sélectionne une case</p>
+        </div>
+
+        <div class="diagram-scroll">
+          <svg id="system-diagram" class="system-diagram" viewBox="0 0 1200 700"
+               role="group" aria-labelledby="diagram-title diagram-description">
+            <title id="diagram-title">Flux de l'assistant de connaissances</title>
+            <desc id="diagram-description">
+              Le navigateur envoie une question à FastAPI. L'agent interroge le modèle,
+              puis appelle le RAG ou un outil MCP. Les réponses et la trace reviennent
+              au navigateur. En dessous, les documents alimentent l'index RAG.
+            </desc>
+            <defs>
+              <linearGradient id="node-gradient" x1="0" x2="1" y1="0" y2="1">
+                <stop offset="0" stop-color="#1b2742"/>
+                <stop offset="1" stop-color="#121b30"/>
+              </linearGradient>
+              <linearGradient id="active-gradient" x1="0" x2="1">
+                <stop offset="0" stop-color="#42d9c8"/>
+                <stop offset="1" stop-color="#67a6ff"/>
+              </linearGradient>
+              <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5"
+                      orient="auto" markerUnits="strokeWidth">
+                <path d="M0,0 L10,5 L0,10 z" fill="#6ba6ff"/>
+              </marker>
+              <marker id="arrow-return" markerWidth="10" markerHeight="10" refX="8" refY="5"
+                      orient="auto" markerUnits="strokeWidth">
+                <path d="M0,0 L10,5 L0,10 z" fill="#45d6c3"/>
+              </marker>
+            </defs>
+
+            <g class="connections" aria-hidden="true">
+              <path class="flow-line request-line" d="M280 132 H335"/>
+              <path class="flow-line request-line" d="M570 132 H625"/>
+              <path class="flow-line request-line" d="M860 132 H915"/>
+              <path class="flow-line return-line" d="M915 158 H860"/>
+              <path class="flow-line return-line" d="M625 158 H570"/>
+              <path class="flow-line return-line" d="M335 158 H280"/>
+              <path class="flow-line tool-line" d="M690 190 C665 235 520 254 465 300"/>
+              <path class="flow-line tool-line" d="M745 190 V300"/>
+              <path class="flow-line tool-line" d="M860 355 H915"/>
+              <path class="flow-line index-line" d="M265 565 H330"/>
+              <path class="flow-line index-line" d="M590 565 H650"/>
+              <path class="flow-line index-line" d="M465 410 C475 460 700 455 760 500"/>
+              <path class="flow-line index-line" d="M550 355 C700 430 850 440 925 520"/>
+              <path class="flow-line tool-line" d="M820 410 C875 450 1000 452 1035 500"/>
+            </g>
+
+            <g class="node" data-node="interface" tabindex="0" role="button"
+               aria-label="Interface web, afficher les fichiers">
+              <rect class="node-frame" x="45" y="75" width="235" height="115" rx="18"/>
+              <circle class="node-number" cx="73" cy="104" r="13"/>
+              <text class="number-text" x="73" y="108">1</text>
+              <text class="node-title" x="66" y="143">Interface web</text>
+              <text class="node-subtitle" x="66" y="166">Question · réponse en direct</text>
+            </g>
+
+            <g class="node" data-node="api" tabindex="0" role="button"
+               aria-label="API FastAPI, afficher les fichiers">
+              <rect class="node-frame" x="335" y="75" width="235" height="115" rx="18"/>
+              <circle class="node-number" cx="363" cy="104" r="13"/>
+              <text class="number-text" x="363" y="108">2</text>
+              <text class="node-title" x="356" y="143">API FastAPI</text>
+              <text class="node-subtitle" x="356" y="166">Auth · validation · SSE</text>
+            </g>
+
+            <g class="node" data-node="agent" tabindex="0" role="button"
+               aria-label="Agent IA, afficher les fichiers">
+              <rect class="node-frame" x="625" y="75" width="235" height="115" rx="18"/>
+              <circle class="node-number" cx="653" cy="104" r="13"/>
+              <text class="number-text" x="653" y="108">3</text>
+              <text class="node-title" x="646" y="143">Agent IA</text>
+              <text class="node-subtitle" x="646" y="166">Choix des outils · orchestration</text>
+            </g>
+
+            <g class="node" data-node="llm" tabindex="0" role="button"
+               aria-label="Modèle de langage, afficher les fichiers">
+              <rect class="node-frame" x="915" y="75" width="235" height="115" rx="18"/>
+              <circle class="node-number" cx="943" cy="104" r="13"/>
+              <text class="number-text" x="943" y="108">4</text>
+              <text class="node-title" x="936" y="143">Modèle de langage</text>
+              <text class="node-subtitle" x="936" y="166">Décision · réponse finale</text>
+            </g>
+
+            <g class="node" data-node="rag" tabindex="0" role="button"
+               aria-label="Recherche RAG, afficher les fichiers">
+              <rect class="node-frame node-frame-rag" x="335" y="300" width="235" height="110" rx="18"/>
+              <circle class="node-number node-number-rag" cx="363" cy="329" r="13"/>
+              <text class="number-text" x="363" y="333">5</text>
+              <text class="node-title" x="356" y="368">Recherche RAG</text>
+              <text class="node-subtitle" x="356" y="390">Passages · sources · scores</text>
+            </g>
+
+            <g class="node" data-node="mcp" tabindex="0" role="button"
+               aria-label="Serveur MCP, afficher les fichiers">
+              <rect class="node-frame node-frame-mcp" x="625" y="300" width="235" height="110" rx="18"/>
+              <circle class="node-number node-number-mcp" cx="653" cy="329" r="13"/>
+              <text class="number-text" x="653" y="333">6</text>
+              <text class="node-title" x="646" y="368">Serveur MCP</text>
+              <text class="node-subtitle" x="646" y="390">Calcul · catalogue de services</text>
+            </g>
+
+            <g class="node" data-node="catalog" tabindex="0" role="button"
+               aria-label="Catalogue SQLite, afficher les fichiers">
+              <rect class="node-frame node-frame-data" x="915" y="300" width="235" height="110" rx="18"/>
+              <circle class="node-number node-number-data" cx="943" cy="329" r="13"/>
+              <text class="number-text" x="943" y="333">7</text>
+              <text class="node-title" x="936" y="368">Catalogue SQLite</text>
+              <text class="node-subtitle" x="936" y="390">Services · tarifs fictifs</text>
+            </g>
+
+            <g class="node" data-node="corpus" tabindex="0" role="button"
+               aria-label="Documents sources, afficher les fichiers">
+              <rect class="node-frame node-frame-data" x="45" y="510" width="220" height="110" rx="18"/>
+              <text class="node-title" x="67" y="552">Documents sources</text>
+              <text class="node-subtitle" x="67" y="576">Corpus Markdown / texte</text>
+              <text class="node-caption" x="67" y="599">Édition manuelle</text>
+            </g>
+
+            <g class="node" data-node="ingestion" tabindex="0" role="button"
+               aria-label="Indexation RAG, afficher les fichiers">
+              <rect class="node-frame node-frame-rag" x="330" y="510" width="260" height="110" rx="18"/>
+              <text class="node-title" x="352" y="552">Indexation RAG</text>
+              <text class="node-subtitle" x="352" y="576">Découpage · embeddings locaux</text>
+              <text class="node-caption" x="352" y="599">python -m app.ingest</text>
+            </g>
+
+            <g class="node" data-node="rag-index" tabindex="0" role="button"
+               aria-label="Index vectoriel SQLite, afficher les fichiers">
+              <rect class="node-frame node-frame-rag" x="650" y="510" width="240" height="110" rx="18"/>
+              <text class="node-title" x="672" y="552">Index vectoriel</text>
+              <text class="node-subtitle" x="672" y="576">Vecteurs + passages SQLite</text>
+              <text class="node-caption" x="672" y="599">data/rag.sqlite3</text>
+            </g>
+
+            <g class="node" data-node="embeddings" tabindex="0" role="button"
+               aria-label="Modèle d'embeddings, afficher les fichiers">
+              <rect class="node-frame node-frame-embed" x="925" y="510" width="225" height="110" rx="18"/>
+              <text class="node-title" x="947" y="552">Embeddings</text>
+              <text class="node-subtitle" x="947" y="576">Calcul local FastEmbed</text>
+              <text class="node-caption" x="947" y="599">Pas d'API distante</text>
+            </g>
+
+            <text class="lane-label" x="45" y="44">TRAITEMENT D'UNE QUESTION</text>
+            <text class="flow-caption" x="45" y="218">Retour au navigateur : réponse SSE progressive + trace</text>
+            <text class="lane-label" x="45" y="475">PRÉPARATION DES DOCUMENTS</text>
+          </svg>
+        </div>
+
+        <div class="diagram-legend" aria-label="Légende">
+          <span><i class="legend-dot legend-request"></i> Requête / appel d'outil</span>
+          <span><i class="legend-dot legend-return"></i> Réponse vers le navigateur</span>
+          <span><i class="legend-dot legend-data"></i> Données persistées localement</span>
+        </div>
+      </div>
+
+      <aside class="details-card" aria-live="polite">
+        <p class="section-kicker">FICHE DU COMPOSANT</p>
+        <div class="selected-index"><span id="selected-index">01</span><span class="selected-line"></span></div>
+        <h2 id="component-title">Interface web</h2>
+        <p id="component-description" class="component-description"></p>
+        <h3>Fichiers et emplacements</h3>
+        <ul id="component-files" class="file-list"></ul>
+        <p class="path-note">Les chemins sont relatifs à la racine du dépôt.</p>
+      </aside>
+    </section>
+
+    <section class="steps-section">
+      <div class="section-title">
+        <p class="section-kicker">DU MESSAGE À LA RÉPONSE</p>
+        <h2>Le déroulement d'une requête</h2>
+      </div>
+      <div class="steps-grid">
+        <article class="step-card"><span>01</span><h3>Le navigateur envoie</h3><p>La page envoie uniquement la question courante à <code>POST /chat/stream</code>, avec le jeton Bearer. L'historique visible n'est pas transmis.</p></article>
+        <article class="step-card"><span>02</span><h3>L'API contrôle</h3><p>FastAPI vérifie la clé, valide la question et applique la limite de requêtes avant d'appeler l'agent.</p></article>
+        <article class="step-card"><span>03</span><h3>L'agent choisit</h3><p>Le modèle peut demander une recherche documentaire, un calcul ou une recherche de service. L'agent exécute les outils autorisés.</p></article>
+        <article class="step-card"><span>04</span><h3>Les outils consultent</h3><p>Le RAG recherche des passages dans SQLite ; MCP exécute les outils locaux. Le modèle reçoit les résultats utiles.</p></article>
+        <article class="step-card"><span>05</span><h3>La réponse revient</h3><p>Le modèle formule la réponse ; l'API envoie le texte progressivement, puis la trace des outils et les citations.</p></article>
+      </div>
+    </section>
+
+    <section class="index-section">
+      <div class="index-copy">
+        <p class="section-kicker">UN FLUX À PART</p>
+        <h2>Comment les documents entrent dans le RAG</h2>
+        <p>Cette étape se lance manuellement. Elle prépare l'index, mais ne réentraîne pas le modèle de langage.</p>
+      </div>
+      <div class="index-flow">
+        <div class="index-step"><span>1</span><strong>Ajouter un document</strong><small><code>data/corpus/</code></small></div>
+        <i aria-hidden="true"></i>
+        <div class="index-step"><span>2</span><strong>Lancer l'indexation</strong><small><code>python -m app.ingest</code></small></div>
+        <i aria-hidden="true"></i>
+        <div class="index-step"><span>3</span><strong>Mettre à jour l'index</strong><small><code>data/rag.sqlite3</code></small></div>
+      </div>
+    </section>
+
+    <footer>
+      <span>Assistant de connaissances MadaTech · architecture de démonstration</span>
+      <a href="/">Retour au chat <span aria-hidden="true">→</span></a>
+    </footer>
+  </main>
+  <script type="module" src="/assets/js/flow.js"></script>
+</body>
+</html>

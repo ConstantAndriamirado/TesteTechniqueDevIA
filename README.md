@@ -116,6 +116,10 @@ Pour ouvrir la documentation interactive, va sur
 Authorization: Bearer <valeur de AGENT_API_KEY>
 ```
 
+Le diagramme interactif du système et du flux de requête est disponible sur
+[http://127.0.0.1:8000/docs/flux](http://127.0.0.1:8000/docs/flux). Clique sur une case
+pour afficher les fichiers qui la composent et leurs chemins dans le dépôt.
+
 Le tableau de bord est disponible sur [http://127.0.0.1:8000/](http://127.0.0.1:8000/).
 Il propose une interface de discussion et un panneau technique avec l'état de l'API,
 la taille de l'index RAG, le modèle configuré, les outils appelés, les fichiers utilisés,

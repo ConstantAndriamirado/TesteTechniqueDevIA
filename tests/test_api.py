@@ -85,6 +85,7 @@ def test_dashboard_serves_page_and_reports_safe_technical_status(monkeypatch, tm
     assert "Sources et citations" in page.text
     assert "/assets/css/dashboard.css" in page.text
     assert "/assets/js/main.js" in page.text
+    assert 'href="/docs/flux"' in page.text
     assert stylesheet.status_code == 200
     assert script.status_code == 200
     assert status.status_code == 200
@@ -101,6 +102,26 @@ def test_dashboard_serves_page_and_reports_safe_technical_status(monkeypatch, tm
         "calculate",
         "search_services",
     ]
+
+
+def test_flow_documentation_serves_interactive_diagram_and_assets():
+    async def exercise():
+        async with AsyncClient(
+            transport=ASGITransport(app=api_module.app),
+            base_url="http://test",
+        ) as client:
+            page = await client.get("/docs/flux")
+            stylesheet = await client.get("/assets/css/flow.css")
+            script = await client.get("/assets/js/flow.js")
+        return page, stylesheet, script
+
+    page, stylesheet, script = asyncio.run(exercise())
+
+    assert page.status_code == 200
+    assert 'id="system-diagram"' in page.text
+    assert 'data-node="rag"' in page.text
+    assert stylesheet.status_code == 200
+    assert script.status_code == 200
 
 
 def test_chat_requires_a_strong_bearer_key_and_valid_question(monkeypatch):
