@@ -44,7 +44,7 @@ def test_agent_calls_mcp_tool_and_records_trace(monkeypatch, tmp_path):
         async def create(self, **kwargs):
             self.call_count += 1
             if self.call_count == 1:
-                self.initial_messages = kwargs["messages"]
+                self.initial_messages = [message.copy() for message in kwargs["messages"]]
                 tool_call = SimpleNamespace(
                     id="call-1",
                     function=SimpleNamespace(
@@ -65,10 +65,6 @@ def test_agent_calls_mcp_tool_and_records_trace(monkeypatch, tmp_path):
 
     monkeypatch.setattr(agent_module, "OPENAI_API_KEY", "test-key")
     monkeypatch.setattr(agent_module, "AsyncOpenAI", FakeAsyncOpenAI)
-    history = [
-        {"role": "user", "content": "Question précédente"},
-        {"role": "assistant", "content": "Réponse précédente"},
-    ]
 
     result = asyncio.run(
         Agent(
@@ -76,7 +72,7 @@ def test_agent_calls_mcp_tool_and_records_trace(monkeypatch, tmp_path):
                 database_path=tmp_path / "unused.sqlite3",
                 embedding_model="unused-in-this-test",
             )
-        ).answer("Combien font 17 % de 240000 ?", history)
+        ).answer("Combien font 17 % de 240000 ?")
     )
 
     assert result["answer"] == "40 800 MGA."
@@ -88,11 +84,13 @@ def test_agent_calls_mcp_tool_and_records_trace(monkeypatch, tmp_path):
         }
     ]
     assert completions.call_count == 2
-    assert completions.initial_messages[1:3] == history
-    assert completions.initial_messages[3] == {
-        "role": "user",
-        "content": "Combien font 17 % de 240000 ?",
-    }
+    assert completions.initial_messages == [
+        {"role": "system", "content": agent_module.SYSTEM_PROMPT},
+        {
+            "role": "user",
+            "content": "Combien font 17 % de 240000 ?",
+        },
+    ]
 
 
 def test_agent_records_rag_files_citations_and_scores(monkeypatch, tmp_path):
@@ -153,3 +151,72 @@ def test_agent_records_rag_files_citations_and_scores(monkeypatch, tmp_path):
             ],
         }
     ]
+
+
+def test_agent_streams_final_answer_after_tool_results(monkeypatch, tmp_path):
+    class FakeStream:
+        def __aiter__(self):
+            self.chunks = iter(
+                [
+                    SimpleNamespace(
+                        choices=[SimpleNamespace(delta=SimpleNamespace(content="Réponse "))]
+                    ),
+                    SimpleNamespace(
+                        choices=[SimpleNamespace(delta=SimpleNamespace(content="progressive."))]
+                    ),
+                ]
+            )
+            return self
+
+        async def __anext__(self):
+            try:
+                return next(self.chunks)
+            except StopIteration:
+                raise StopAsyncIteration from None
+
+    class FakeCompletions:
+        def __init__(self):
+            self.requests = []
+
+        async def create(self, **kwargs):
+            self.requests.append(kwargs)
+            if kwargs.get("stream"):
+                return FakeStream()
+            tool_call = SimpleNamespace(
+                id="call-1",
+                function=SimpleNamespace(
+                    name="mcp_calculate",
+                    arguments=json.dumps({"expression": "2 + 2"}),
+                ),
+            )
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=FakeMessage(tool_calls=[tool_call]))]
+            )
+
+    completions = FakeCompletions()
+
+    class FakeAsyncOpenAI:
+        def __init__(self, **kwargs):
+            self.chat = SimpleNamespace(completions=completions)
+
+    monkeypatch.setattr(agent_module, "OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr(agent_module, "AsyncOpenAI", FakeAsyncOpenAI)
+    tokens = []
+
+    async def collect_token(token):
+        tokens.append(token)
+
+    result = asyncio.run(
+        Agent(
+            RagIndex(
+                database_path=tmp_path / "unused.sqlite3",
+                embedding_model="unused-in-this-test",
+            )
+        ).answer("Combien font deux plus deux ?", on_token=collect_token)
+    )
+
+    assert result["answer"] == "Réponse progressive."
+    assert tokens == ["Réponse ", "progressive."]
+    assert len(completions.requests) == 2
+    assert completions.requests[1]["tool_choice"] == "none"
+    assert completions.requests[1]["stream"] is True

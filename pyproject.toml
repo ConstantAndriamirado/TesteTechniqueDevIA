@@ -25,10 +25,10 @@ dev = [
 ]
 
 [tool.setuptools.packages.find]
-include = ["app*"]
+include = ["app*", "frontend*"]
 
 [tool.setuptools.package-data]
-app = ["dashboard.html"]
+frontend = ["index.html", "assets/**/*.css", "assets/**/*.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

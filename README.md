@@ -24,7 +24,16 @@ FastAPI ── API de discussion compatible OpenAI ── modèle LLM
 
 Le modèle choisit les outils à appeler. La réponse HTTP contient `answer` et une trace
 `trace` des outils utilisés. Une question interne passe par le RAG ; un calcul ou une
-recherche de service passe par MCP ; une question mixte peut appeler les deux.
+recherche de service passe par MCP ; une question mixte peut appeler les deux. L'interface
+utilise `/chat/stream` pour afficher les réponses progressivement ; `/chat` reste disponible
+pour les clients qui préfèrent une réponse JSON complète.
+Pour réduire l'attente et le nombre de tokens, chaque question est traitée sans historique :
+le modèle a au plus un appel de sélection d'outils puis un appel de réponse, sans relance
+automatique et quatre appels d'outils au maximum. Chaque appel au fournisseur est limité
+à 20 secondes ; les étapes MCP sont également limitées dans le temps.
+
+Le front-end, séparé du code Python, se trouve dans `frontend/` : `index.html`, les styles
+dans `assets/css/`, et les modules JavaScript dans `assets/js/` et `assets/js/components/`.
 
 ## Prérequis
 
@@ -88,8 +97,12 @@ défaut dans `.env.example`. Ne partage jamais le contenu de `.env`.
 
 ```powershell
 python -m app.ingest
-uvicorn app.api:app --reload --env-file .env
+python -m uvicorn app.api:app --reload --reload-dir app --env-file .env
 ```
+
+Le rechargement automatique surveille uniquement le code Python dans `app/`. Les fichiers
+statiques du front-end sont servis directement ; leur modification ne déclenche pas de
+redémarrages inutiles.
 
 L'indexation crée `data/rag.sqlite3` et produit 7 passages à partir du corpus fourni.
 Le téléchargement du modèle peut prendre quelques minutes la première fois. Uvicorn
@@ -106,12 +119,12 @@ Authorization: Bearer <valeur de AGENT_API_KEY>
 Le tableau de bord est disponible sur [http://127.0.0.1:8000/](http://127.0.0.1:8000/).
 Il propose une interface de discussion et un panneau technique avec l'état de l'API,
 la taille de l'index RAG, le modèle configuré, les outils appelés, les fichiers utilisés,
-les sources, les citations et les scores de pertinence. Les quatre derniers échanges
-sont conservés en mémoire dans la page et envoyés avec la question suivante ; ils sont
-effacés en démarrant une nouvelle conversation ou en rechargeant la page. Le jeton d'accès
-n'est pas enregistré par la page : sa valeur est définie par `AGENT_API_KEY` dans `.env`,
-et doit être saisie dans la page à chaque rechargement. Le quota du fournisseur LLM n'est
-vérifié qu'au moment d'envoyer une question.
+les sources, les citations et les scores de pertinence. Les messages restent visibles
+dans la conversation de la page, mais seule la nouvelle question est envoyée au modèle ;
+aucun historique n'est conservé côté serveur. Le jeton d'accès n'est pas enregistré par
+la page : sa valeur est définie par `AGENT_API_KEY` dans `.env`, et doit être saisie dans
+la page à chaque rechargement. Le quota du fournisseur LLM n'est vérifié qu'au moment
+d'envoyer une question.
 
 Exemple PowerShell :
 
