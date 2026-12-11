@@ -58,9 +58,11 @@ def test_agent_calls_mcp_tool_and_records_trace(monkeypatch, tmp_path):
             return SimpleNamespace(choices=[SimpleNamespace(message=message)])
 
     completions = FakeCompletions()
+    client_options = {}
 
     class FakeAsyncOpenAI:
         def __init__(self, **kwargs):
+            client_options.update(kwargs)
             self.chat = SimpleNamespace(completions=completions)
 
     monkeypatch.setattr(agent_module, "OPENAI_API_KEY", "test-key")
@@ -84,6 +86,8 @@ def test_agent_calls_mcp_tool_and_records_trace(monkeypatch, tmp_path):
         }
     ]
     assert completions.call_count == 2
+    assert client_options["timeout"] == 60.0
+    assert client_options["max_retries"] == 0
     assert completions.initial_messages == [
         {"role": "system", "content": agent_module.SYSTEM_PROMPT},
         {

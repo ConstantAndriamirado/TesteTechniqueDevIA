@@ -75,11 +75,18 @@ document.querySelector("#chat-form").addEventListener("submit", async (event) =>
     });
   } catch (error) {
     const statusCode = error instanceof ChatRequestError ? error.statusCode : null;
+    const errorCode = error instanceof ChatRequestError ? error.errorCode : null;
     document.querySelector("#http-state").textContent = statusCode
       ? `${statusCode} Erreur`
       : "Échec réseau";
     const errorTitle = statusCode ? `**Échec HTTP ${statusCode}**\n\n` : "";
-    finalizeMessage(messagesElement, responseMessage, errorTitle + error.message, true);
+    const errorDetails = errorCode ? `\n\nCode technique : ${errorCode}` : "";
+    finalizeMessage(
+      messagesElement,
+      responseMessage,
+      errorTitle + error.message + errorDetails,
+      true,
+    );
     renderTrace([]);
   } finally {
     document.querySelector("#duration-state").textContent =

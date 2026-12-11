@@ -30,7 +30,7 @@ pour les clients qui préfèrent une réponse JSON complète.
 Pour réduire l'attente et le nombre de tokens, chaque question est traitée sans historique :
 le modèle a au plus un appel de sélection d'outils puis un appel de réponse, sans relance
 automatique et quatre appels d'outils au maximum. Chaque appel au fournisseur est limité
-à 20 secondes ; les étapes MCP sont également limitées dans le temps.
+à 60 secondes ; les étapes MCP sont également limitées dans le temps.
 
 Le front-end, séparé du code Python, se trouve dans `frontend/` : `index.html`, les styles
 dans `assets/css/`, et les modules JavaScript dans `assets/js/` et `assets/js/components/`.

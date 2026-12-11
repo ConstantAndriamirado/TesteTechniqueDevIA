@@ -21,6 +21,8 @@ from app.settings import (
 
 MAX_TOOL_ROUNDS = 2
 MAX_TOOL_CALLS = 4
+LLM_REQUEST_TIMEOUT = 60.0
+MCP_REQUEST_TIMEOUT = 8.0
 SYSTEM_PROMPT = """Tu es l'assistant d'une entreprise informatique fictive utilisée pour une démonstration.
 Réponds en français, clairement et sans inventer de faits.
 Pour toute question sur les politiques, procédures ou connaissances internes, appelle
@@ -61,7 +63,7 @@ class Agent:
         client = AsyncOpenAI(
             api_key=OPENAI_API_KEY,
             base_url=OPENAI_BASE_URL,
-            timeout=20.0,
+            timeout=LLM_REQUEST_TIMEOUT,
             max_retries=0,
         )
         server = StdioServerParameters(
@@ -79,8 +81,14 @@ class Agent:
         try:
             async with stdio_client(server) as (read_stream, write_stream):
                 async with ClientSession(read_stream, write_stream) as session:
-                    await asyncio.wait_for(session.initialize(), timeout=8)
-                    mcp_tools = await asyncio.wait_for(session.list_tools(), timeout=8)
+                    await asyncio.wait_for(
+                        session.initialize(),
+                        timeout=MCP_REQUEST_TIMEOUT,
+                    )
+                    mcp_tools = await asyncio.wait_for(
+                        session.list_tools(),
+                        timeout=MCP_REQUEST_TIMEOUT,
+                    )
                     allowed_mcp_tools = {tool.name for tool in mcp_tools.tools}
                     tool_definitions = [
                         {
@@ -207,7 +215,7 @@ class Agent:
                                     mcp_name = name.removeprefix("mcp_")
                                     mcp_result = await asyncio.wait_for(
                                         session.call_tool(mcp_name, arguments=arguments),
-                                        timeout=8,
+                                        timeout=MCP_REQUEST_TIMEOUT,
                                     )
                                     result = _serialize_mcp_result(mcp_result)
                                     has_error = (
